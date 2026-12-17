@@ -2213,6 +2213,8 @@ inline void grid_phase2(
           display_main_width_percent(display));
         subscribe_ha_calendar_state(ctx);
         subscribe_ha_calendar_attributes(ctx);
+        // Main-grid buttons persist across rebuilds: detach on slot release.
+        grid_runtime_allocations().push_back({s.btn, ctx, ha_calendar_detach_runtime_ptr});
         lv_obj_add_event_cb(s.btn, [](lv_event_t *e) {
           HaCalendarCardCtx *ctx = (HaCalendarCardCtx *)lv_event_get_user_data(e);
           if (ha_calendar_ctx_valid(ctx)) ha_calendar_open_modal(ctx);
@@ -2544,6 +2546,10 @@ inline void grid_phase2(
             display_main_width_percent(display));
           subscribe_ha_calendar_state(ctx);
           subscribe_ha_calendar_attributes(ctx);
+          // Subpage buttons are deleted with their screen: detach on delete.
+          lv_obj_add_event_cb(sb_btn, [](lv_event_t *e) {
+            ha_calendar_detach(static_cast<HaCalendarCardCtx *>(lv_event_get_user_data(e)), false);
+          }, LV_EVENT_DELETE, ctx);
           lv_obj_add_event_cb(sb_btn, [](lv_event_t *e) {
             HaCalendarCardCtx *ctx = (HaCalendarCardCtx *)lv_event_get_user_data(e);
             if (ha_calendar_ctx_valid(ctx)) ha_calendar_open_modal(ctx);
