@@ -75,6 +75,7 @@ WEB_ASSET_LEGACY_BUNDLE_PATH = f"bundles/{WEB_ASSET_LEGACY_BUNDLE_ID}/www.js"
 WEB_FIXED_MDI_ICON_CODEPOINTS = {
     "alarm": "F0020", "album": "F0025", "alert": "F0026", "api": "F109B", "arrow-expand-all": "F004C",
     "arrow-top-right": "F005C", "blur": "F00B5", "calendar": "F00ED", "calendar-clock": "F00F0",
+    "calendar-heart": "F09D2",
     "calendar-month": "F0E17", "cancel": "F073A", "card": "F0B6F", "card-outline": "F0B76",
     "chip": "F061A", "clipboard-outline": "F014C", "clock": "F0954", "code-json": "F0626",
     "content-copy": "F018F", "content-cut": "F0190", "content-paste": "F0192", "counter": "F0199",

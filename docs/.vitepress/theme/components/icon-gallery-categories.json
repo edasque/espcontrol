@@ -397,7 +397,8 @@
     "wind-power",
     "wind-turbine",
     "wind-turbine-alert",
-    "wind-turbine-check"
+    "wind-turbine-check",
+    "home-lightning-bolt"
   ],
   "Security & Safety": [
     "alarm-bell",

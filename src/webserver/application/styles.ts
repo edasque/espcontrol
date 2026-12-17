@@ -136,6 +136,12 @@ export function createWebStyles(dragAnimation: boolean): string {
         ".sp-sensor-preview{display:flex;align-items:baseline;gap:.18em;color:var(--card-text-color,var(--preview-text-primary))}" +
         ".sp-climate-temp-card>.sp-sensor-preview,.sp-climate-icon-card>.sp-btn-icon,.sp-cover-preview>.sp-btn-icon,.sp-btn:has(>.sp-card-label-stack)>.sp-btn-icon{position:relative;inset:auto;flex:none}" +
         ".sp-climate-temp-card .sp-btn-label-row{margin-top:auto}" +
+        ".sp-solar-card .sp-solar-hero{position:absolute;left:var(--btn-pad);top:var(--btn-pad)}" +
+        ".sp-solar-card .sp-btn-label-row{margin-top:auto}" +
+        ".sp-solar-net-pos{color:var(--success)}" +
+        ".sp-solar-net-neg{color:var(--danger)}" +
+        ".sp-solar-battery-corner{position:absolute;top:var(--btn-pad);right:var(--btn-pad);" +
+        "font-size:var(--sensor-fs);color:var(--text2);opacity:.85}" +
         ".sp-btn:has(>.sp-card-label-stack)>.sp-sensor-preview{flex:none}" +
         ".sp-sensor-preview-large .sp-sensor-value{font-size:var(--sensor-value-large);font-weight:300}" +
         ".sp-sensor-preview-large .sp-sensor-unit{transform:translateY(var(--large-sensor-unit-offset-y,-20px))}" +

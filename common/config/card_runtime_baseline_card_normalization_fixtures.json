@@ -1650,6 +1650,36 @@
     }
   },
   {
+    "name": "solar: live",
+    "input": "~sensor.example,Solar,Solar%20Power,Auto,,,solar,,mode%3Dlive",
+    "expected": {
+      "entity": "",
+      "label": "Solar",
+      "icon": "Solar Power",
+      "icon_on": "Auto",
+      "sensor": "",
+      "unit": "",
+      "type": "solar",
+      "precision": "",
+      "options": "mode=live"
+    }
+  },
+  {
+    "name": "ha_calendar: default",
+    "input": "~calendar.example,,Auto,Auto,,,ha_calendar,,",
+    "expected": {
+      "entity": "calendar.example",
+      "label": "",
+      "icon": "Auto",
+      "icon_on": "Auto",
+      "sensor": "",
+      "unit": "",
+      "type": "ha_calendar",
+      "precision": "",
+      "options": ""
+    }
+  },
+  {
     "name": "local: accepted_legacy_input",
     "input": "~zoom_mute,,,,local,,local,,",
     "expected": {

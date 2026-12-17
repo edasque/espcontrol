@@ -3,7 +3,7 @@
   "lifecycleVocabulary": {
     "subscriptions": ["none", "state", "attributes", "local", "time", "action_response", "http"],
     "actions": ["none", "home_assistant_service", "local", "http", "navigation", "modal"],
-    "modalOwners": ["none", "alarm", "climate", "cover", "image", "media", "wifi_qr", "weather"]
+    "modalOwners": ["none", "alarm", "climate", "cover", "image", "media", "wifi_qr", "weather", "solar", "ha_calendar"]
   },
   "types": {
     "flights": {
@@ -454,6 +454,16 @@
       "classification": "accepted_legacy_input", "canonicalType": "weather", "webRegistration": "weather_forecast", "firmwareFamily": "WEATHER",
       "lifecycle": { "subscriptions": ["action_response"], "actions": ["modal"], "modalOwner": "weather" },
       "modes": [{ "name": "legacy_forecast", "config": { "entity": "weather.example", "type": "weather_forecast" } }]
+    },
+    "solar": {
+      "classification": "canonical", "canonicalType": "solar", "webRegistration": "solar", "firmwareFamily": "SOLAR",
+      "lifecycle": { "subscriptions": ["state"], "actions": ["modal"], "modalOwner": "solar" },
+      "modes": [{ "name": "live", "config": { "entity": "sensor.example", "type": "solar", "options": "mode=live" } }]
+    },
+    "ha_calendar": {
+      "classification": "canonical", "canonicalType": "ha_calendar", "webRegistration": "ha_calendar", "firmwareFamily": "HA_CALENDAR",
+      "lifecycle": { "subscriptions": ["state", "attributes"], "actions": ["modal"], "modalOwner": "ha_calendar" },
+      "modes": [{ "name": "default", "config": { "entity": "calendar.example", "type": "ha_calendar" } }]
     }
   },
   "runtimeOnlyTypes": {

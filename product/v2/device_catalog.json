@@ -517,6 +517,9 @@
             "substitutions": {
               "button_radius": "10px"
             }
+          },
+          "fonts": {
+            "tiny": "font_text_tiny"
           }
         }
       },
@@ -722,6 +725,9 @@
               "card_curve_small_radius": "8px",
               "card_curve_medium_radius": "20px"
             }
+          },
+          "fonts": {
+            "tiny": "font_text_tiny"
           }
         }
       }
@@ -900,6 +906,9 @@
             "substitutions": {
               "button_radius": "11px"
             }
+          },
+          "fonts": {
+            "tiny": "font_text_tiny"
           }
         },
         "web": {
@@ -979,6 +988,9 @@
             "substitutions": {
               "button_radius": "11px"
             }
+          },
+          "fonts": {
+            "tiny": "font_text_small"
           }
         }
       },
@@ -1155,6 +1167,9 @@
             "extraPackages": {
               "speaker_output": "!include ../../common/device/speaker_output_p4.yaml"
             }
+          },
+          "fonts": {
+            "tiny": "font_text_tiny"
           }
         }
       },
@@ -1324,6 +1339,9 @@
               "button_radius": "8px"
             },
             "apiNavigateAction": true
+          },
+          "fonts": {
+            "tiny": "font_text_tiny"
           }
         }
       }

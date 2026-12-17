@@ -831,7 +831,7 @@
         },
         "preview": {
           "available": true,
-          "fingerprint": "9b48d48a5064589a"
+          "fingerprint": "eb7c9d87faa0f40b"
         }
       },
       "firmware": {
@@ -3467,6 +3467,69 @@
           "modal"
         ],
         "modalOwner": "weather"
+      }
+    },
+    {
+      "name": "solar: live",
+      "sourceKind": "contract",
+      "sourceType": "solar",
+      "mode": "live",
+      "canonicalType": "solar",
+      "web": {
+        "registration": "solar",
+        "picker": {
+          "main": true,
+          "subpage": true,
+          "infoOnly": true
+        },
+        "preview": {
+          "available": true,
+          "fingerprint": "cdee337e3b5cca5e"
+        }
+      },
+      "firmware": {
+        "family": "SOLAR"
+      },
+      "lifecycle": {
+        "subscriptions": [
+          "state"
+        ],
+        "actions": [
+          "modal"
+        ],
+        "modalOwner": "solar"
+      }
+    },
+    {
+      "name": "ha_calendar: default",
+      "sourceKind": "contract",
+      "sourceType": "ha_calendar",
+      "mode": "default",
+      "canonicalType": "ha_calendar",
+      "web": {
+        "registration": "ha_calendar",
+        "picker": {
+          "main": true,
+          "subpage": true,
+          "infoOnly": true
+        },
+        "preview": {
+          "available": true,
+          "fingerprint": "2f2abd0492fab365"
+        }
+      },
+      "firmware": {
+        "family": "HA_CALENDAR"
+      },
+      "lifecycle": {
+        "subscriptions": [
+          "state",
+          "attributes"
+        ],
+        "actions": [
+          "modal"
+        ],
+        "modalOwner": "ha_calendar"
       }
     },
     {

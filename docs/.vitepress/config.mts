@@ -91,6 +91,14 @@ const pageImages: Record<string, typeof defaultImage> = {
 }
 
 const screenProducts: Record<string, Record<string, string>> = {
+  'screens/crowpanel-5inch.md': {
+    name: 'Elecrow CrowPanel Advance 5.0',
+    brand: 'Elecrow',
+    model: 'CrowPanel Advance 5.0',
+    size: '5 inches',
+    resolution: '800 x 480',
+    processor: 'ESP32-S3',
+  },
   'screens/4848s040.md': {
     name: 'Guition 4848S040',
     model: '4848S040',
@@ -373,6 +381,7 @@ export default defineConfig({
               { text: 'V1', link: '/screens/jc1060p470-v1' },
             ],
           },
+          { text: '5-inch CrowPanel', link: '/screens/crowpanel-5inch' },
           {
             text: '4.3-inch JC4880P443',
             collapsed: true,
@@ -406,6 +415,7 @@ export default defineConfig({
           { text: 'Overview', link: '/card-types/' },
           { text: 'Action', link: '/card-types/actions' },
           { text: 'Alarm', link: '/card-types/alarms' },
+          { text: 'Calendar', link: '/card-types/meeting-calendar' },
           { text: 'Camera', link: '/card-types/cameras' },
           { text: 'Climate', link: '/card-types/climate' },
           { text: 'Cover', link: '/card-types/covers' },
@@ -427,6 +437,7 @@ export default defineConfig({
           { text: 'Screen Lock', link: '/card-types/screen-lock' },
           { text: 'Sensor', link: '/card-types/sensors' },
           { text: 'Slider', link: '/card-types/sliders' },
+          { text: 'Solar', link: '/card-types/solar' },
           { text: 'Subpage', link: '/features/subpages' },
           { text: 'Switch', link: '/card-types/switches' },
           { text: 'Timer', link: '/card-types/timers' },

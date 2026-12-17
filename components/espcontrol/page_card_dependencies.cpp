@@ -216,6 +216,41 @@ class CardEmitter {
         const auto tabs=wifi_qr_tabs(cfg_option_value(config.options,"wifi_tabs"));
         return !guest_wifi_valid_entity(config.entity) || std::find(tabs.begin(),tabs.end(),"guest")==tabs.end() || pair(config.entity);
       }
+      case Driver::SOLAR: {
+        // Mirrors setup_solar_card(): six optional sensors, each subscribed for
+        // its state and unit_of_measurement. Short keys are preferred; long keys
+        // are read for configs saved before the key abbreviation.
+        static constexpr const char *KEYS[][2] = {
+            {"p", "production"}, {"c", "consumption"}, {"n", "net"},
+            {"b", "battery"}, {"fg", "from_grid"}, {"tg", "to_grid"}};
+        for (const auto &key : KEYS) {
+          std::string entity = cfg_option_value(config.options, key[0]);
+          if (entity.empty()) entity = cfg_option_value(config.options, key[1]);
+          if (entity.empty()) continue;
+          if (entity.find('.') == std::string::npos) entity = "sensor." + entity;
+          if (!pair(entity) || !pair(entity, "unit_of_measurement")) return false;
+        }
+        return true;
+      }
+      case Driver::HA_CALENDAR: {
+        // Mirrors setup_ha_calendar_card(): comma-separated calendar entities,
+        // each subscribed for state plus the current event's attributes.
+        size_t start = 0;
+        while (start <= config.entity.size()) {
+          size_t comma = config.entity.find(',', start);
+          if (comma == std::string::npos) comma = config.entity.size();
+          std::string entity = config.entity.substr(start, comma - start);
+          const size_t first = entity.find_first_not_of(' ');
+          entity = first == std::string::npos
+                       ? std::string()
+                       : entity.substr(first, entity.find_last_not_of(' ') - first + 1);
+          if (!entity.empty() &&
+              (!pair(entity) || !attributes(entity, {"message", "start_time", "end_time"}))) return false;
+          if (comma >= config.entity.size()) break;
+          start = comma + 1;
+        }
+        return true;
+      }
       case Driver::TIMER:
         return !starts(config.entity,"timer.") || (pair(config.entity) &&
             attributes(config.entity,{"duration","remaining","finishes_at"}) && friendly(config,config.entity));

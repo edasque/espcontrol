@@ -153,6 +153,9 @@
           "button_radius": "8px"
         },
         "apiNavigateAction": true
+      },
+      "fonts": {
+        "tiny": "font_text_tiny"
       }
     }
   }

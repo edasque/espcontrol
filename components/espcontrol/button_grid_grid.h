@@ -55,6 +55,7 @@ struct GridConfig {
   const lv_font_t *climate_option_title_font = nullptr;
   const lv_font_t *climate_option_value_font = nullptr;
   const lv_font_t *volume_icon_font = nullptr;
+  const lv_font_t *tiny_font = nullptr;
   const lv_font_t *subpage_chevron_font = nullptr;
   int subpage_chevron_x = 0;
   int subpage_chevron_y = 2;
@@ -123,6 +124,7 @@ inline DisplayProfile display_profile_from_grid_config(const GridConfig &cfg) {
   profile.fonts.climate_option_value = cfg.climate_option_value_font;
   profile.fonts.volume_icon = cfg.volume_icon_font;
   profile.fonts.status_icon = cfg.subpage_chevron_font;
+  profile.fonts.tiny = cfg.tiny_font;
   profile.width.vertical_axis = cfg.width_compensation_vertical;
   profile.width.main_percent = cfg.width_compensation_percent;
   profile.width.text_percent = cfg.text_width_compensation_percent;
@@ -669,6 +671,24 @@ inline void setup_card_visual(BtnSlot &s, const ParsedCfg &p,
     return;
   }
 
+
+  if (p.type == "solar") {
+    lv_obj_set_style_bg_color(s.btn, lv_color_hex(palette.off_val),
+      static_cast<lv_style_selector_t>(LV_PART_MAIN) | static_cast<lv_style_selector_t>(LV_STATE_DEFAULT));
+    lv_label_set_text(s.sensor_lbl, "--");
+    lv_label_set_text(s.unit_lbl, "");
+    lv_label_set_text(s.text_lbl, p.label.empty() ? "Solar" : p.label.c_str());
+    apply_push_button_transition(s.btn);
+    // Hide the setup-phase icon immediately — solar_apply_card_face repositions
+    // it to BOTTOM_RIGHT and re-shows it once subscriptions fire.
+    lv_obj_add_flag(s.icon_lbl, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(s.sensor_container, LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+  if (p.type == "ha_calendar") {
+    setup_ha_calendar_card(s, p, palette.off_val);
+    return;
+  }
 
   if (espcontrol::cards::timer_driver_setup_visual(s, p, context)) return;
   if (espcontrol::cards::flights_driver_setup_visual(s, p, context)) {
@@ -2163,6 +2183,43 @@ inline void grid_phase2(
     navigation_state.icon_on = &icon_on_cp[idx - 1];
     if (espcontrol::cards::navigation_driver_bind_main(
           s, p, context, navigation_state)) continue;
+    if (p.type == "solar") {
+      SolarCardCtx *ctx = create_solar_card_context(
+        s, p,
+        has_on ? on_val : DEFAULT_SLIDER_COLOR,
+        off_val,
+        display_sensor_font(display),
+        lv_obj_get_style_text_font(s.text_lbl, LV_PART_MAIN),
+        display_climate_card_icon_font(display),
+        display_main_width_percent(display),
+        display_tiny_font(display, display_climate_option_value_font(display)));
+      (void)ctx;
+      continue;
+    }
+    if (p.type == "ha_calendar") {
+      if (!p.entity.empty()) {
+        HaCalendarCardCtx *ctx = create_ha_calendar_card_context(
+          s, p,
+          has_on ? on_val : DEFAULT_SLIDER_COLOR,
+          off_val,
+          display_sensor_font(display),
+          lv_obj_get_style_text_font(s.text_lbl, LV_PART_MAIN),
+          display_media_title_font_or(
+            display, lv_obj_get_style_text_font(s.text_lbl, LV_PART_MAIN)),
+          display_icon_font(display),
+          display_climate_option_value_font(display),
+          display_tiny_font(display),
+          display_climate_card_icon_font(display),
+          display_main_width_percent(display));
+        subscribe_ha_calendar_state(ctx);
+        subscribe_ha_calendar_attributes(ctx);
+        lv_obj_add_event_cb(s.btn, [](lv_event_t *e) {
+          HaCalendarCardCtx *ctx = (HaCalendarCardCtx *)lv_event_get_user_data(e);
+          if (ha_calendar_ctx_valid(ctx)) ha_calendar_open_modal(ctx);
+        }, LV_EVENT_CLICKED, ctx);
+      }
+      continue;
+    }
     ESP_LOGE("card_runtime", "Card has no main-grid data driver: type=%s",
              p.type.c_str());
   }
@@ -2183,7 +2240,12 @@ inline void grid_phase2(
   for (int i = 0; i < ROWS; i++) sp_row_dsc[i] = LV_GRID_FR(1);
   sp_row_dsc[ROWS] = LV_GRID_TEMPLATE_LAST;
 
-  const lv_font_t *sp_icon_fnt = lv_obj_get_style_text_font(slots[0].icon_lbl, LV_PART_MAIN);
+  // Use the canonical tile icon font (font_icon_main, full glyph set) rather
+  // than reading it back off slots[0].icon_lbl: a card in slot 0 (e.g. solar,
+  // climate) reassigns its own icon label to the smaller climate_card_icon
+  // font, which lacks many glyphs (Garage, Lock, …). Inheriting that here made
+  // subpage child icons render as tofu boxes.
+  const lv_font_t *sp_icon_fnt = display_icon_font(display);
 
   lv_obj_t *ref_btn = slots[0].btn;
   for (int i = 0; i < NS; i++) {
@@ -2452,6 +2514,43 @@ inline void grid_phase2(
         };
       if (espcontrol::cards::access_cover_driver_bind_subpage(
             sub_slot, sb_cfg, context, access_cover_environment)) continue;
+      if (sb_cfg.type == "solar") {
+        SolarCardCtx *ctx = create_solar_card_context(
+          sub_slot, sb_cfg,
+          has_on ? on_val : DEFAULT_SLIDER_COLOR,
+          off_val,
+          display_sensor_font(display),
+          lv_obj_get_style_text_font(sub_slot.text_lbl, LV_PART_MAIN),
+          display_climate_card_icon_font(display),
+          display_main_width_percent(display),
+          display_tiny_font(display, display_climate_option_value_font(display)));
+        (void)ctx;
+        continue;
+      }
+      if (sb_cfg.type == "ha_calendar") {
+        if (!sb_cfg.entity.empty()) {
+          HaCalendarCardCtx *ctx = create_ha_calendar_card_context(
+            sub_slot, sb_cfg,
+            has_on ? on_val : DEFAULT_SLIDER_COLOR,
+            off_val,
+            display_sensor_font(display),
+            lv_obj_get_style_text_font(sub_slot.text_lbl, LV_PART_MAIN),
+            display_media_title_font_or(
+              display, lv_obj_get_style_text_font(sub_slot.text_lbl, LV_PART_MAIN)),
+            display_icon_font(display),
+            display_climate_option_value_font(display),
+            display_tiny_font(display),
+            display_climate_card_icon_font(display),
+            display_main_width_percent(display));
+          subscribe_ha_calendar_state(ctx);
+          subscribe_ha_calendar_attributes(ctx);
+          lv_obj_add_event_cb(sb_btn, [](lv_event_t *e) {
+            HaCalendarCardCtx *ctx = (HaCalendarCardCtx *)lv_event_get_user_data(e);
+            if (ha_calendar_ctx_valid(ctx)) ha_calendar_open_modal(ctx);
+          }, LV_EVENT_CLICKED, ctx);
+        }
+        continue;
+      }
       ESP_LOGE("card_runtime", "Card has no subpage data driver: type=%s",
                sb_cfg.type.c_str());
     }
