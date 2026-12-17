@@ -469,6 +469,7 @@ script:
           auto now = panel_time_or_fallback(id(panel_time).now(),
                                             id(homeassistant_time).now());
           bool use_12h = id(clock_format_12h);
+          ha_calendar_set_use_12h(use_12h);  // keep calendar modal times in sync
           if (now.is_valid()) {
             static char date_buf[16];
             snprintf(date_buf, sizeof(date_buf), "%04d-%02d-%02d",
