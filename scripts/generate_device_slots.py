@@ -122,9 +122,12 @@ def package_file_text(device: dict) -> str:
         if package.get("ethernetSelectable")
         else "../../common/device/screen_wifi_setup.yaml"
     )
-    firmware_update_suffix = (
-        "${firmware_update_package_suffix}" if package.get("ethernetSelectable") else ""
-    )
+    if package.get("firmwareUpdateDisabled"):
+        firmware_update_suffix = "_disabled"
+    elif package.get("ethernetSelectable"):
+        firmware_update_suffix = "${firmware_update_package_suffix}"
+    else:
+        firmware_update_suffix = ""
     esp32_c6_firmware_update_suffix = (
         "${esp32_c6_firmware_update_package_suffix}"
         if package.get("ethernetSelectable")
@@ -463,6 +466,10 @@ def cfg_lines(device: dict) -> list[str]:
     if device.get("climate_option_value_font"):
         lines.append(
             f"            cfg.climate_option_value_font = id({device['climate_option_value_font']})->get_lv_font();"
+        )
+    if device.get("tiny_font"):
+        lines.append(
+            f"            cfg.tiny_font = id({device['tiny_font']})->get_lv_font();"
         )
     lines.append("            cfg.temperature_unit = id(temperature_unit_select).current_option();")
     lines.append("            cfg.timezone = id(timezone_select).current_option();")
