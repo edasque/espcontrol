@@ -110,7 +110,7 @@ inline SolarFlowNode solar_flow_make_node(lv_obj_t *parent,
   // ── Name label — below arc normally, right of arc for solar ──
   if (name) {
     n.name_lbl = lv_label_create(parent);
-    lv_obj_set_style_text_color(n.name_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+    lv_obj_set_style_text_color(n.name_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
     if (font) lv_obj_set_style_text_font(n.name_lbl, font, LV_PART_MAIN);
     lv_label_set_text(n.name_lbl, name);
     if (label_side == 1)

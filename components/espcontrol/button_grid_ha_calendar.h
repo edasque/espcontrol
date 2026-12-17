@@ -63,8 +63,8 @@ struct HaCalendarCardCtx {
   const lv_font_t *unit_font = nullptr;   // original unit-label font (for restore)
   const lv_font_t *small_font = nullptr;  // smaller font for long event titles
   const lv_font_t *tiny_font = nullptr;   // smallest font for modal secondary text
-  uint32_t accent_color = DEFAULT_SLIDER_COLOR;
-  uint32_t off_color = DEFAULT_OFF_COLOR;
+  uint32_t accent_color = DEFAULT_ACCENT_COLOR;
+  uint32_t off_color = theme_display_color(current_theme().surface_card);
   int width_compensation_percent = 100;
   int urgent_secs = HA_CALENDAR_URGENT_SECS;  // configurable "imminent" threshold
   bool available = false;
@@ -305,16 +305,16 @@ inline void ha_calendar_apply_card_face(HaCalendarCardCtx *ctx) {
   // Current-mode phases override these below.
   if (ctx->unit_lbl) {
     if (ctx->unit_font) lv_obj_set_style_text_font(ctx->unit_lbl, ctx->unit_font, LV_PART_MAIN);
-    lv_obj_set_style_text_color(ctx->unit_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+    lv_obj_set_style_text_color(ctx->unit_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
   }
-  lv_obj_set_style_text_color(ctx->value_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+  lv_obj_set_style_text_color(ctx->value_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
   lv_obj_clear_flag(ctx->value_lbl, LV_OBJ_FLAG_HIDDEN);  // shown by default; phase words hide it
   // Dual "1h 51m" extras stay hidden unless the countdown helper turns them on.
   if (ctx->value2_lbl) lv_obj_add_flag(ctx->value2_lbl, LV_OBJ_FLAG_HIDDEN);
   if (ctx->unit2_lbl) lv_obj_add_flag(ctx->unit2_lbl, LV_OBJ_FLAG_HIDDEN);
   if (ctx->icon_lbl) lv_obj_add_flag(ctx->icon_lbl, LV_OBJ_FLAG_HIDDEN);  // only shown for "Done"/"Free"
   if (ctx->label_lbl) {
-    lv_obj_set_style_text_color(ctx->label_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+    lv_obj_set_style_text_color(ctx->label_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
     // Default to left-aligned titles; the centered "Free" state overrides this.
     lv_obj_set_style_text_align(ctx->label_lbl, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
   }
@@ -384,9 +384,9 @@ inline void ha_calendar_apply_card_face(HaCalendarCardCtx *ctx) {
       if (ctx->unit_lbl) {
         lv_label_set_text(ctx->unit_lbl, espcontrol_i18n("In progress"));
         if (ctx->label_font) lv_obj_set_style_text_font(ctx->unit_lbl, ctx->label_font, LV_PART_MAIN);
-        lv_obj_set_style_text_color(ctx->unit_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+        lv_obj_set_style_text_color(ctx->unit_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
       }
-      if (ctx->label_lbl) lv_obj_set_style_text_color(ctx->label_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+      if (ctx->label_lbl) lv_obj_set_style_text_color(ctx->label_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
       set_bg(ctx->accent_color);
       return;
     }
@@ -427,9 +427,9 @@ inline void ha_calendar_apply_card_face(HaCalendarCardCtx *ctx) {
       }
     }
     // White text so it reads across both the bright and darkened halves.
-    lv_obj_set_style_text_color(ctx->value_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
-    if (ctx->unit_lbl) lv_obj_set_style_text_color(ctx->unit_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
-    if (ctx->label_lbl) lv_obj_set_style_text_color(ctx->label_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+    lv_obj_set_style_text_color(ctx->value_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
+    if (ctx->unit_lbl) lv_obj_set_style_text_color(ctx->unit_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
+    if (ctx->label_lbl) lv_obj_set_style_text_color(ctx->label_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
     return;
   }
 
@@ -470,11 +470,11 @@ inline void ha_calendar_apply_card_face(HaCalendarCardCtx *ctx) {
       lv_label_set_text(ctx->unit_lbl, espcontrol_i18n("Now"));
       if (ctx->label_font) lv_obj_set_style_text_font(ctx->unit_lbl, ctx->label_font, LV_PART_MAIN);
       lv_obj_set_style_text_color(ctx->unit_lbl,
-        lv_color_hex(just_started ? ctx->accent_color : DARK_TEXT_MUTED), LV_PART_MAIN);
+        lv_color_hex(just_started ? ctx->accent_color : theme_display_color(current_theme().text_muted)), LV_PART_MAIN);
     }
     ha_calendar_set_title(ctx, best->title.c_str());
     if (!just_started && ctx->label_lbl)
-      lv_obj_set_style_text_color(ctx->label_lbl, lv_color_hex(DARK_TEXT_MUTED), LV_PART_MAIN);
+      lv_obj_set_style_text_color(ctx->label_lbl, lv_color_hex(theme_display_color(current_theme().text_muted)), LV_PART_MAIN);
     set_bg(just_started ? darken_color(ctx->accent_color, 62) : ctx->off_color);
     return;
   }
@@ -573,14 +573,14 @@ inline HaCalendarCardCtx *create_ha_calendar_card_context(
     const lv_font_t *hm_unit_font = tiny_font ? tiny_font : (small_font ? small_font : ctx->unit_font);
     ctx->value2_lbl = lv_label_create(s.sensor_container);
     if (value_font) lv_obj_set_style_text_font(ctx->value2_lbl, value_font, LV_PART_MAIN);
-    lv_obj_set_style_text_color(ctx->value2_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+    lv_obj_set_style_text_color(ctx->value2_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
     lv_obj_set_style_margin_left(ctx->value2_lbl, HA_CALENDAR_HM_GROUP_GAP, LV_PART_MAIN);
     lv_label_set_text(ctx->value2_lbl, "");
     lv_obj_add_flag(ctx->value2_lbl, LV_OBJ_FLAG_HIDDEN);
 
     ctx->unit2_lbl = lv_label_create(s.sensor_container);
     if (hm_unit_font) lv_obj_set_style_text_font(ctx->unit2_lbl, hm_unit_font, LV_PART_MAIN);
-    lv_obj_set_style_text_color(ctx->unit2_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+    lv_obj_set_style_text_color(ctx->unit2_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
     lv_obj_set_style_pad_bottom(ctx->unit2_lbl, 6, LV_PART_MAIN);
     lv_label_set_text(ctx->unit2_lbl, "");
     lv_obj_add_flag(ctx->unit2_lbl, LV_OBJ_FLAG_HIDDEN);
@@ -736,7 +736,7 @@ inline void ha_calendar_modal_set_status(const char *text) {
     ui.status_lbl = lv_label_create(ui.list);
     lv_label_set_long_mode(ui.status_lbl, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(ui.status_lbl, lv_pct(100));
-    lv_obj_set_style_text_color(ui.status_lbl, lv_color_hex(DARK_TEXT_MUTED), LV_PART_MAIN);
+    lv_obj_set_style_text_color(ui.status_lbl, lv_color_hex(theme_display_color(current_theme().text_muted)), LV_PART_MAIN);
     lv_obj_set_style_text_align(ui.status_lbl, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     if (ui.active && ui.active->label_font)
       lv_obj_set_style_text_font(ui.status_lbl, ui.active->label_font, LV_PART_MAIN);
@@ -850,8 +850,8 @@ inline void ha_calendar_render_compact(HaCalendarCardCtx *ctx, lv_coord_t conten
     bool is_urgent = !is_active && ev.start_epoch > now &&
                      (ev.start_epoch - now) <= ctx->urgent_secs;
 
-    uint32_t title_col = is_active || is_urgent ? ctx->accent_color : DARK_TEXT_PRIMARY;
-    uint32_t time_col  = is_active ? ctx->accent_color : DARK_TEXT_MUTED;
+    uint32_t title_col = is_active || is_urgent ? ctx->accent_color : theme_display_color(current_theme().text_primary);
+    uint32_t time_col  = is_active ? ctx->accent_color : theme_display_color(current_theme().text_muted);
 
     lv_obj_t *row = lv_obj_create(ui.list);
     if (!row) {
@@ -953,7 +953,7 @@ inline void ha_calendar_render_compact(HaCalendarCardCtx *ctx, lv_coord_t conten
       lv_obj_t *div = lv_obj_create(ui.list);
       if (div) {
         lv_obj_set_size(div, lv_pct(90), 1);
-        lv_obj_set_style_bg_color(div, lv_color_hex(DARK_BORDER), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(div, lv_color_hex(theme_display_color(current_theme().border)), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(div, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_border_width(div, 0, LV_PART_MAIN);
         lv_obj_set_style_shadow_width(div, 0, LV_PART_MAIN);
@@ -977,9 +977,9 @@ inline void ha_calendar_render_column(HaCalendarCardCtx *ctx, lv_coord_t content
     bool is_urgent = !is_active && ev.start_epoch > now &&
                      (ev.start_epoch - now) <= ctx->urgent_secs;
 
-    uint32_t accent = (is_active || is_urgent) ? ctx->accent_color : DARK_BORDER;
-    uint32_t title_col = (is_active || is_urgent) ? ctx->accent_color : DARK_TEXT_PRIMARY;
-    uint32_t time_col  = is_active ? ctx->accent_color : DARK_TEXT_MUTED;
+    uint32_t accent = (is_active || is_urgent) ? ctx->accent_color : theme_display_color(current_theme().border);
+    uint32_t title_col = (is_active || is_urgent) ? ctx->accent_color : theme_display_color(current_theme().text_primary);
+    uint32_t time_col  = is_active ? ctx->accent_color : theme_display_color(current_theme().text_muted);
 
     lv_obj_t *row = lv_obj_create(ui.list);
     if (!row) {
@@ -1030,7 +1030,7 @@ inline void ha_calendar_render_column(HaCalendarCardCtx *ctx, lv_coord_t content
       return;
     }
     lv_label_set_text(sl, ev.start_display);
-    lv_obj_set_style_text_color(sl, lv_color_hex(is_active ? ctx->accent_color : DARK_TEXT_PRIMARY), LV_PART_MAIN);
+    lv_obj_set_style_text_color(sl, lv_color_hex(is_active ? ctx->accent_color : theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
     if (small_f) lv_obj_set_style_text_font(sl, small_f, LV_PART_MAIN);
 
     lv_obj_t *el = lv_label_create(tcol);
@@ -1040,7 +1040,7 @@ inline void ha_calendar_render_column(HaCalendarCardCtx *ctx, lv_coord_t content
       return;
     }
     lv_label_set_text(el, ev.end_display);
-    lv_obj_set_style_text_color(el, lv_color_hex(DARK_TEXT_MUTED), LV_PART_MAIN);
+    lv_obj_set_style_text_color(el, lv_color_hex(theme_display_color(current_theme().text_muted)), LV_PART_MAIN);
     if (tiny_f) lv_obj_set_style_text_font(el, tiny_f, LV_PART_MAIN);
 
     // Accent bar — spans the full height of the two text lines.
@@ -1113,7 +1113,7 @@ inline void ha_calendar_render_column(HaCalendarCardCtx *ctx, lv_coord_t content
       lv_obj_t *div = lv_obj_create(ui.list);
       if (div) {
         lv_obj_set_size(div, lv_pct(90), 1);
-        lv_obj_set_style_bg_color(div, lv_color_hex(DARK_BORDER), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(div, lv_color_hex(theme_display_color(current_theme().border)), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(div, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_border_width(div, 0, LV_PART_MAIN);
         lv_obj_set_style_shadow_width(div, 0, LV_PART_MAIN);
@@ -1449,7 +1449,7 @@ inline void ha_calendar_open_modal(HaCalendarCardCtx *ctx) {
   ui.title_lbl = control_modal_create_title(
     ui.panel, title_text, content_w - layout.back_size - gap,
     ctx->label_font, ctx->width_compensation_percent);
-  lv_obj_set_style_text_color(ui.title_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+  lv_obj_set_style_text_color(ui.title_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
   lv_obj_update_layout(ui.title_lbl);
   lv_obj_align(ui.title_lbl, LV_ALIGN_TOP_RIGHT, 0,
     title_y - lv_obj_get_height(ui.title_lbl) / 2);

@@ -2186,7 +2186,7 @@ inline void grid_phase2(
     if (p.type == "solar") {
       SolarCardCtx *ctx = create_solar_card_context(
         s, p,
-        has_on ? on_val : DEFAULT_SLIDER_COLOR,
+        has_on ? on_val : DEFAULT_ACCENT_COLOR,
         off_val,
         display_sensor_font(display),
         lv_obj_get_style_text_font(s.text_lbl, LV_PART_MAIN),
@@ -2200,7 +2200,7 @@ inline void grid_phase2(
       if (!p.entity.empty()) {
         HaCalendarCardCtx *ctx = create_ha_calendar_card_context(
           s, p,
-          has_on ? on_val : DEFAULT_SLIDER_COLOR,
+          has_on ? on_val : DEFAULT_ACCENT_COLOR,
           off_val,
           display_sensor_font(display),
           lv_obj_get_style_text_font(s.text_lbl, LV_PART_MAIN),
@@ -2517,7 +2517,7 @@ inline void grid_phase2(
       if (sb_cfg.type == "solar") {
         SolarCardCtx *ctx = create_solar_card_context(
           sub_slot, sb_cfg,
-          has_on ? on_val : DEFAULT_SLIDER_COLOR,
+          has_on ? on_val : DEFAULT_ACCENT_COLOR,
           off_val,
           display_sensor_font(display),
           lv_obj_get_style_text_font(sub_slot.text_lbl, LV_PART_MAIN),
@@ -2531,7 +2531,7 @@ inline void grid_phase2(
         if (!sb_cfg.entity.empty()) {
           HaCalendarCardCtx *ctx = create_ha_calendar_card_context(
             sub_slot, sb_cfg,
-            has_on ? on_val : DEFAULT_SLIDER_COLOR,
+            has_on ? on_val : DEFAULT_ACCENT_COLOR,
             off_val,
             display_sensor_font(display),
             lv_obj_get_style_text_font(sub_slot.text_lbl, LV_PART_MAIN),
