@@ -138,6 +138,50 @@ inline bool ha_calendar_ctx_current(HaCalendarCardCtx *ctx, uint32_t generation)
          lv_obj_get_user_data(ctx->btn) == ctx;
 }
 
+// Detach a calendar context from its button when the button is rebuilt or
+// deleted. The context itself is intentionally kept alive: in-flight
+// calendar.get_events responses still hold its pointer and validate it via
+// ha_calendar_ctx_current(), which fails once btn is cleared. Stopping the
+// refresh timer here prevents it from touching a deleted or reused button.
+// delete_extra_labels removes the dual-format labels this card added to a
+// persistent main-grid sensor container; subpage buttons free them with
+// their parent instead.
+inline void ha_calendar_detach(HaCalendarCardCtx *ctx, bool delete_extra_labels) {
+  if (!ha_calendar_ctx_valid(ctx)) return;
+  if (ctx->refresh_timer) {
+    lv_timer_del(ctx->refresh_timer);
+    ctx->refresh_timer = nullptr;
+  }
+  if (delete_extra_labels) {
+    if (ctx->value2_lbl && lv_obj_is_valid(ctx->value2_lbl)) lv_obj_del(ctx->value2_lbl);
+    if (ctx->unit2_lbl && lv_obj_is_valid(ctx->unit2_lbl)) lv_obj_del(ctx->unit2_lbl);
+  }
+  ctx->value2_lbl = nullptr;
+  ctx->unit2_lbl = nullptr;
+  if (ctx->btn && lv_obj_is_valid(ctx->btn) && lv_obj_get_user_data(ctx->btn) == ctx) {
+    lv_obj_set_user_data(ctx->btn, nullptr);
+  }
+  ctx->btn = nullptr;
+  ctx->fetch_pending = 0;
+}
+
+inline void ha_calendar_detach_runtime_ptr(void *ptr) {
+  ha_calendar_detach(static_cast<HaCalendarCardCtx *>(ptr), true);
+}
+
+// Calendar entity IDs are interpolated into a get_events response template,
+// so only accept plain calendar.<object_id> values.
+inline bool ha_calendar_entity_id_valid(const std::string &entity_id) {
+  static constexpr const char PREFIX[] = "calendar.";
+  if (entity_id.size() <= sizeof(PREFIX) - 1 || entity_id.compare(0, sizeof(PREFIX) - 1, PREFIX) != 0)
+    return false;
+  for (size_t i = sizeof(PREFIX) - 1; i < entity_id.size(); i++) {
+    const char c = entity_id[i];
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
+  }
+  return true;
+}
+
 // ── Card face helpers ────────────────────────────────────────────────────────
 
 inline std::string ha_calendar_card_label(HaCalendarCardCtx *ctx) {
@@ -507,7 +551,11 @@ inline void ha_calendar_card_fetch(HaCalendarCardCtx *ctx);
 // Also drives the background get_events poll that feeds Next mode.
 inline void ha_calendar_refresh_timer_cb(lv_timer_t *timer) {
   HaCalendarCardCtx *ctx = static_cast<HaCalendarCardCtx *>(lv_timer_get_user_data(timer));
-  if (!ha_calendar_ctx_valid(ctx)) { lv_timer_del(timer); return; }
+  if (!ha_calendar_ctx_valid(ctx) || ctx->btn == nullptr || !lv_obj_is_valid(ctx->btn)) {
+    if (ha_calendar_ctx_valid(ctx) && ctx->refresh_timer == timer) ctx->refresh_timer = nullptr;
+    lv_timer_del(timer);
+    return;
+  }
   // If the button was reconfigured (its user_data now points to a different
   // context), this timer is stale — stop it so it can't write to a reused widget.
   if (ctx->btn && lv_obj_get_user_data(ctx->btn) != ctx) { lv_timer_del(timer); return; }
@@ -607,6 +655,10 @@ inline HaCalendarCardCtx *create_ha_calendar_card_context(
       size_t s_end = eid.find_last_not_of(' ');
       eid = eid.substr(s_start, s_end - s_start + 1);
     } else {
+      eid.clear();
+    }
+    if (!eid.empty() && !ha_calendar_entity_id_valid(eid)) {
+      ESP_LOGW("ha_calendar", "Ignoring invalid calendar entity id");
       eid.clear();
     }
     if (!eid.empty()) {

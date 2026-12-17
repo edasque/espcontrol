@@ -291,6 +291,13 @@ inline void solar_apply_card_face(SolarCardCtx *ctx) {
 // Forward declaration — defined after solar_subscribe_field.
 inline void solar_open_modal(SolarCardCtx *ctx);
 
+// The Solar card whose breakdown modal is open, so live updates only refresh
+// the modal for that card.
+inline SolarCardCtx *&solar_modal_owner() {
+  static SolarCardCtx *owner = nullptr;
+  return owner;
+}
+
 inline void solar_subscribe_field(SolarField &field, SolarCardCtx *ctx) {
   if (field.entity_id.empty()) return;
 
@@ -316,7 +323,7 @@ inline void solar_subscribe_field(SolarField &field, SolarCardCtx *ctx) {
         field.available = !unavailable;
         field.value = unavailable ? "" : string_ref_limited(state, SOLAR_FIELD_VALUE_MAX_LEN);
         solar_apply_card_face(ctx);
-        if (control_modal_active().kind == ControlModalKind::SOLAR)
+        if (control_modal_active().kind == ControlModalKind::SOLAR && solar_modal_owner() == ctx)
           solar_open_modal(ctx);
       }
     )
@@ -329,6 +336,7 @@ inline void solar_subscribe_field(SolarField &field, SolarCardCtx *ctx) {
 
 inline void solar_open_modal(SolarCardCtx *ctx) {
   if (!solar_ctx_valid(ctx)) return;
+  solar_modal_owner() = ctx;
 
   // Any existing SOLAR overlay is torn down by control_modal_open_shell()
   // below, which calls control_modal_close_active() before building the new

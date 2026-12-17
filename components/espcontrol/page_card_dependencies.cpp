@@ -244,8 +244,13 @@ class CardEmitter {
           entity = first == std::string::npos
                        ? std::string()
                        : entity.substr(first, entity.find_last_not_of(' ') - first + 1);
-          if (!entity.empty() &&
-              (!pair(entity) || !attributes(entity, {"message", "start_time", "end_time"}))) return false;
+          // The card ignores anything but calendar.<lowercase object id>.
+          bool valid = entity.size() > 9 && starts(entity, "calendar.");
+          for (size_t i = 9; valid && i < entity.size(); i++) {
+            const char c = entity[i];
+            valid = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+          }
+          if (valid && (!pair(entity) || !attributes(entity, {"message", "start_time", "end_time"}))) return false;
           if (comma >= config.entity.size()) break;
           start = comma + 1;
         }
