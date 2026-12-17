@@ -16,7 +16,11 @@ docs/.vitepress/dist/
 __pycache__/
 builds/.esphome/
 
-# Local ESPHome/Wifi credentials must never be committed.
+# Superpowers working artifacts — never committed.
+.superpowers/
+docs/superpowers/
+
+# Local ESPHome/Wi-Fi credentials must never be committed.
 secrets.yaml
 secrets.yml
 *.secrets.yaml

@@ -33,6 +33,51 @@ inline uint32_t current_button_primary_color() {
   return current_button_primary_color_ref();
 }
 
+// Derive a lighter shade of an RGB color by moving each channel toward white by
+// `percent`. Used to compute an accent tint from the user's chosen primary
+// color at runtime, so the accent tracks whatever primary is configured instead
+// of being a hardcoded literal.
+inline uint32_t lighten_color(uint32_t rgb, int percent) {
+  if (percent <= 0) return rgb;
+  if (percent > 100) percent = 100;
+  int r = (rgb >> 16) & 0xFF;
+  int g = (rgb >> 8) & 0xFF;
+  int b = rgb & 0xFF;
+  r += (255 - r) * percent / 100;
+  g += (255 - g) * percent / 100;
+  b += (255 - b) * percent / 100;
+  return (static_cast<uint32_t>(r) << 16) | (static_cast<uint32_t>(g) << 8) |
+         static_cast<uint32_t>(b);
+}
+
+// Darken an RGB color by reducing each channel toward black by `percent`
+// (e.g. a darkened-primary fill behind primary-colored text).
+inline uint32_t darken_color(uint32_t rgb, int percent) {
+  if (percent <= 0) return rgb;
+  if (percent > 100) percent = 100;
+  int r = (rgb >> 16) & 0xFF;
+  int g = (rgb >> 8) & 0xFF;
+  int b = rgb & 0xFF;
+  r -= r * percent / 100;
+  g -= g * percent / 100;
+  b -= b * percent / 100;
+  return (static_cast<uint32_t>(r) << 16) | (static_cast<uint32_t>(g) << 8) |
+         static_cast<uint32_t>(b);
+}
+
+// Mix `percent` of `over` into `base` (e.g. a faint accent tint over a surface).
+inline uint32_t blend_color(uint32_t base, uint32_t over, int percent) {
+  if (percent <= 0) return base;
+  if (percent > 100) percent = 100;
+  int br = (base >> 16) & 0xFF, bg = (base >> 8) & 0xFF, bb = base & 0xFF;
+  int orr = (over >> 16) & 0xFF, og = (over >> 8) & 0xFF, ob = over & 0xFF;
+  int r = br + (orr - br) * percent / 100;
+  int g = bg + (og - bg) * percent / 100;
+  int b = bb + (ob - bb) * percent / 100;
+  return (static_cast<uint32_t>(r) << 16) | (static_cast<uint32_t>(g) << 8) |
+         static_cast<uint32_t>(b);
+}
+
 // Card-specific values: the on color belongs to user configuration, while
 // neutral defaults are sampled from the active theme when a card is built.
 struct CardPalette {

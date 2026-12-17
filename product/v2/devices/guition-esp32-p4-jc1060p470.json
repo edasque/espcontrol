@@ -24,6 +24,9 @@
         "substitutions": {
           "button_radius": "10px"
         }
+      },
+      "fonts": {
+        "tiny": "font_text_tiny"
       }
     }
   },

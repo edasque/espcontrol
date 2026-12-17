@@ -257,6 +257,7 @@ export const GENERATED_ICON_NAMES: readonly string[] = [
     "Voice Shortcut", "Wall Switch Off", "Wall-mounted Camera", "Water Conductivity", "Water Heater", "Water Leak",
     "Water Loss", "Water pH", "Water Tap", "Water Valve", "Wi-Fi Device", "Wi-Fi Setup Mode",
     "Window Contact Sensor", "Window Sensor", "Wired Camera", "Travel", "Connecting Airports", "Airplane Mode Inactive",
+    "Calendar Check", "Home Lightning Bolt",
   ];
 export const GENERATED_HIDDEN_ICON_NAMES: readonly string[] = [];
 // --- GENERATED:ICONS END ---

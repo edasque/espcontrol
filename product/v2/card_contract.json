@@ -89,7 +89,9 @@
       "image",
       "wifi_qr",
       "timer",
-      "flights"
+      "flights",
+      "solar",
+      "ha_calendar"
     ],
     "capabilities": [
       "informationOnly",
@@ -676,6 +678,30 @@
           "numericControl": false,
           "modal": false,
           "runtimeAllocation": false,
+          "subpage": true
+        }
+      },
+      "solar": {
+        "driver": "solar",
+        "capabilities": {
+          "informationOnly": true,
+          "subscriptions": true,
+          "actions": true,
+          "numericControl": false,
+          "modal": true,
+          "runtimeAllocation": true,
+          "subpage": true
+        }
+      },
+      "ha_calendar": {
+        "driver": "ha_calendar",
+        "capabilities": {
+          "informationOnly": true,
+          "subscriptions": true,
+          "actions": true,
+          "numericControl": false,
+          "modal": true,
+          "runtimeAllocation": true,
           "subpage": true
         }
       }
@@ -5461,6 +5487,134 @@
         "sensor": "",
         "unit": "",
         "type": "gpio_relay",
+        "precision": "",
+        "options": ""
+      }
+    },
+    "solar": {
+      "label": "Solar",
+      "allowInSubpage": true,
+      "domains": [
+        "sensor"
+      ],
+      "options": [
+        {
+          "name": "mode",
+          "label": "Mode",
+          "kind": "choice",
+          "values": [
+            "live",
+            "today",
+            "flow"
+          ],
+          "defaultValue": "live"
+        },
+        {
+          "name": "production",
+          "label": "Production",
+          "kind": "text"
+        },
+        {
+          "name": "invert_production",
+          "label": "Invert Production",
+          "kind": "flag"
+        },
+        {
+          "name": "consumption",
+          "label": "Consumption",
+          "kind": "text"
+        },
+        {
+          "name": "net",
+          "label": "Net Production",
+          "kind": "text"
+        },
+        {
+          "name": "battery",
+          "label": "Battery",
+          "kind": "text"
+        },
+        {
+          "name": "from_grid",
+          "label": "From Grid",
+          "kind": "text"
+        },
+        {
+          "name": "to_grid",
+          "label": "To Grid",
+          "kind": "text"
+        },
+        {
+          "name": "max_power",
+          "label": "Max Power (kW)",
+          "kind": "number",
+          "defaultValue": "0",
+          "omitDefault": true,
+          "min": 0,
+          "step": 0.1
+        }
+      ],
+      "default": {
+        "entity": "",
+        "label": "Solar",
+        "icon": "Solar Power",
+        "icon_on": "Auto",
+        "sensor": "",
+        "unit": "",
+        "type": "solar",
+        "precision": "",
+        "options": "mode=live"
+      }
+    },
+    "ha_calendar": {
+      "label": "Calendar",
+      "allowInSubpage": true,
+      "domains": [
+        "calendar"
+      ],
+      "options": [
+        {
+          "name": "display_mode",
+          "label": "Display Mode",
+          "kind": "choice",
+          "values": [
+            "",
+            "current"
+          ],
+          "defaultValue": ""
+        },
+        {
+          "name": "modal_layout",
+          "label": "Modal Layout",
+          "kind": "choice",
+          "values": [
+            "",
+            "column"
+          ],
+          "defaultValue": ""
+        },
+        {
+          "name": "urgent_minutes",
+          "label": "Minutes before event",
+          "kind": "choice",
+          "values": [
+            "1",
+            "2",
+            "3",
+            "5",
+            "10"
+          ],
+          "defaultValue": "5"
+        }
+      ],
+      "default": {
+        "entity": "",
+        "label": "",
+        "icon": "Auto",
+        "icon_on": "Auto",
+        "sensor": "",
+        "unit": "",
+        "type": "ha_calendar",
         "precision": "",
         "options": ""
       }

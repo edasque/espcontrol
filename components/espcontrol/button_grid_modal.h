@@ -75,6 +75,10 @@ inline ControlModalDefinition control_modal_definition(ControlModalKind kind) {
     case ControlModalKind::WIFI_QR:
       return {ControlModalPresentation::TABBED_CONTROL, ControlModalChrome::BACK,
               ControlModalDismissPolicy::DISMISS};
+    case ControlModalKind::SOLAR:
+    case ControlModalKind::HA_CALENDAR:
+      return {ControlModalPresentation::STATUS, ControlModalChrome::BACK,
+              ControlModalDismissPolicy::DISMISS};
     case ControlModalKind::NONE:
       return {};
   }

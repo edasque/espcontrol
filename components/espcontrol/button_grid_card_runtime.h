@@ -67,6 +67,8 @@ inline Family family_for_runtime_type(espcontrol::card_runtime::CardTypeId type)
     case Type::SENSOR: return Family::SENSOR;
     case Type::SLIDER:
     case Type::LIGHT_BRIGHTNESS: return Family::SLIDER;
+    case Type::SOLAR: return Family::SOLAR;
+    case Type::HA_CALENDAR: return Family::HA_CALENDAR;
     case Type::SUBPAGE: return Family::SUBPAGE;
     case Type::WEATHER:
     case Type::WEATHER_FORECAST: return Family::WEATHER;

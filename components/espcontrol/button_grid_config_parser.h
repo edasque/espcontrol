@@ -1731,12 +1731,16 @@ inline ParsedCfg normalize_parsed_cfg(ParsedCfg p) {
     }
   } else if (p.type == "timer") {
     p.options = card_supporting_information_options("timer", p.options);
-  } else if (!normalized_saved_static && !normalized_saved_fan && !normalized_saved_mower && !normalized_saved_occupancy && !normalized_saved_access && !p.type.empty() && p.type != "action" && p.type != "alarm" && p.type != "alarm_action" && !climate_card_type(p.type) && p.type != "webhook" && p.type != "sensor" && p.type != "media" && p.type != "subpage" && p.type != "image" && p.type != "wifi_qr" && p.type != "wifi_qr_card" && p.type != "light_control" && p.type != "vacuum" && p.type != "weather" && !card_large_numbers_supported(p)) {
+  } else if (!normalized_saved_static && !normalized_saved_fan && !normalized_saved_mower && !normalized_saved_occupancy && !normalized_saved_access && !p.type.empty() && p.type != "action" && p.type != "alarm" && p.type != "alarm_action" && !climate_card_type(p.type) && p.type != "webhook" && p.type != "sensor" && p.type != "media" && p.type != "subpage" && p.type != "image" && p.type != "wifi_qr" && p.type != "wifi_qr_card" && p.type != "light_control" && p.type != "vacuum" && p.type != "weather" && p.type != "solar" && p.type != "ha_calendar" && !card_large_numbers_supported(p)) {
     p.options.clear();
   }
   if ((p.type == "wifi_qr" || p.type == "wifi_qr_card") &&
       (p.label.empty() || p.label == "Connect")) {
     p.label = espcontrol_i18n_key("label_connect");
+  }
+  if (p.type == "solar") {
+    // Solar cards store their sensor entities in `options`, not `entity`.
+    p.entity.clear();
   }
   normalize_saved_config_sensor(p, was_legacy_text_sensor,
                                 normalize_saved_config_sensor_fields,

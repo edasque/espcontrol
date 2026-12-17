@@ -82,7 +82,8 @@
           "subpageChevron": "font_icon_status",
           "climateOptionTitle": "font_text_body",
           "climateOptionValue": "font_text_body",
-          "smallText": "font_text_small"
+          "smallText": "font_text_small",
+          "tiny": "font_text_tiny"
         },
         "display": {
           "wrapTallLabels": true,
@@ -440,7 +441,8 @@
           "subpageChevron": "font_icon_status",
           "climateOptionTitle": "font_text_body",
           "climateOptionValue": "font_text_body",
-          "smallText": "font_text_small"
+          "smallText": "font_text_small",
+          "tiny": "font_text_tiny"
         },
         "display": {
           "modal": {
@@ -785,7 +787,8 @@
           "subpageChevron": "font_icon_status",
           "climateOptionTitle": "font_text_body",
           "climateOptionValue": "font_text_body",
-          "smallText": "font_text_small"
+          "smallText": "font_text_small",
+          "tiny": "font_text_tiny"
         },
         "display": {
           "wrapTallLabels": true,
@@ -1128,7 +1131,8 @@
           "subpageChevron": "font_icon_status",
           "climateOptionTitle": "font_text_body",
           "climateOptionValue": "font_text_body",
-          "smallText": "font_text_small"
+          "smallText": "font_text_small",
+          "tiny": "font_text_small"
         },
         "display": {
           "wrapTallLabels": true,
@@ -1298,7 +1302,8 @@
           "subpageChevron": "font_icon_status",
           "climateOptionTitle": "font_text_body",
           "climateOptionValue": "font_text_body",
-          "smallText": "font_text_small"
+          "smallText": "font_text_small",
+          "tiny": "font_text_tiny"
         },
         "display": {
           "modal": {
@@ -1482,7 +1487,8 @@
           "subpageChevron": "font_icon_status",
           "climateOptionTitle": "font_text_body",
           "climateOptionValue": "font_text_body",
-          "smallText": "font_text_small"
+          "smallText": "font_text_small",
+          "tiny": "font_text_tiny"
         },
         "display": {
           "modal": {

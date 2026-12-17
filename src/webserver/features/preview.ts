@@ -48,9 +48,11 @@ const INFO_ONLY_CARD_TYPES = new Set([
   "clock",
   "door_window",
   "flights",
+  "ha_calendar",
   "image",
   "local_sensor",
   "presence",
+  "solar",
   "timezone",
   "weather",
   "weather_forecast",
@@ -85,6 +87,8 @@ const CARD_TYPE_PICKER_DETAILS: Readonly<Record<string, PickerDetails>> = {
   webhook: { icon: "webhook", description: "Send a direct HTTP request." },
   vacuum: { icon: "robot-vacuum", description: "Show or control a vacuum cleaner." },
   weather: { icon: "weather-partly-cloudy", description: "Show weather or forecast data." },
+  solar: { icon: "solar-power", description: "Show solar production, consumption, or net energy data." },
+  ha_calendar: { icon: "calendar-heart", description: "Show upcoming or in-progress calendar events." },
 };
 
 const CARD_TYPE_PICKER_DEFAULTS: Readonly<Record<string, string>> = {

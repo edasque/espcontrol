@@ -554,6 +554,8 @@ static const IconEntry ICON_ENTRIES[] = {
     {"Travel",                             "\U000F407E"},
     {"Connecting Airports",                "\U000F407F"},
     {"Airplane Mode Inactive",             "\U000F4080"},
+    {"Calendar Check",                     "\U000F00EF"},
+    {"Home Lightning Bolt",                "\U000F1903"},
     // --- GENERATED:ICONS END ---
 };
 

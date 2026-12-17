@@ -55,3 +55,5 @@ This generated reference lists stable setup facts from the shared card contract.
 | Weather Forecast | weather_forecast | weather | Yes | Own picker item | None | Hidden |
 | Flights | flights | sensor | Yes | Own picker item | Area view: current, entered, exited; Title source: view, sensor; Icon source: auto, custom | Visible |
 | GPIO Relay | gpio_relay | None | Yes | Own picker item | Mode: switch, push | Visible |
+| Solar | solar | sensor | Yes | Own picker item | Mode: live, today, flow; Production; Invert Production; Consumption; Net Production; Battery; From Grid; To Grid; Max Power (kW) | Visible |
+| Calendar | ha_calendar | calendar | Yes | Own picker item | Display Mode: default, current; Modal Layout: default, column; Minutes before event: 1, 2, 3, 5, 10 | Visible |

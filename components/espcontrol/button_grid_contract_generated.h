@@ -59,6 +59,8 @@ enum class CardTypeId : uint8_t {
   WEATHER_FORECAST,
   FLIGHTS,
   GPIO_RELAY,
+  SOLAR,
+  HA_CALENDAR,
   UNKNOWN,
 };
 
@@ -107,6 +109,8 @@ enum class CardDriverId : uint8_t {
   WIFI_QR,
   TIMER,
   FLIGHTS,
+  SOLAR,
+  HA_CALENDAR,
   UNKNOWN,
 };
 
@@ -178,6 +182,8 @@ inline CardTypeId card_type_id(const std::string &type) {
   if (type == "weather_forecast") return CardTypeId::WEATHER_FORECAST;
   if (type == "flights") return CardTypeId::FLIGHTS;
   if (type == "gpio_relay") return CardTypeId::GPIO_RELAY;
+  if (type == "solar") return CardTypeId::SOLAR;
+  if (type == "ha_calendar") return CardTypeId::HA_CALENDAR;
   return CardTypeId::UNKNOWN;
 }
 
@@ -229,6 +235,8 @@ inline CardRuntimeSpec card_runtime_spec(CardTypeId type) {
     case CardTypeId::WEATHER_FORECAST: return {type, CardDriverId::WEATHER, static_cast<uint16_t>(CAPABILITY_INFORMATION_ONLY | CAPABILITY_SUBSCRIPTIONS | CAPABILITY_ACTIONS | CAPABILITY_MODAL | CAPABILITY_RUNTIME_ALLOCATION | CAPABILITY_SUBPAGE)};
     case CardTypeId::FLIGHTS: return {type, CardDriverId::FLIGHTS, static_cast<uint16_t>(CAPABILITY_INFORMATION_ONLY | CAPABILITY_SUBSCRIPTIONS | CAPABILITY_RUNTIME_ALLOCATION | CAPABILITY_SUBPAGE)};
     case CardTypeId::GPIO_RELAY: return {type, CardDriverId::INTERNAL, static_cast<uint16_t>(CAPABILITY_SUBSCRIPTIONS | CAPABILITY_ACTIONS | CAPABILITY_SUBPAGE)};
+    case CardTypeId::SOLAR: return {type, CardDriverId::SOLAR, static_cast<uint16_t>(CAPABILITY_INFORMATION_ONLY | CAPABILITY_SUBSCRIPTIONS | CAPABILITY_ACTIONS | CAPABILITY_MODAL | CAPABILITY_RUNTIME_ALLOCATION | CAPABILITY_SUBPAGE)};
+    case CardTypeId::HA_CALENDAR: return {type, CardDriverId::HA_CALENDAR, static_cast<uint16_t>(CAPABILITY_INFORMATION_ONLY | CAPABILITY_SUBSCRIPTIONS | CAPABILITY_ACTIONS | CAPABILITY_MODAL | CAPABILITY_RUNTIME_ALLOCATION | CAPABILITY_SUBPAGE)};
     default: return {};
   }
 }
@@ -310,6 +318,7 @@ constexpr const char *CARD_CONTRACT_OPTION_NAME_ACTIONS = "actions";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_ACTIVE_COLOR = "active_color";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_ALARM_CARD_TYPE = "alarm_card_type";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_AREA = "area";
+constexpr const char *CARD_CONTRACT_OPTION_NAME_BATTERY = "battery";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_BATTERY_ENTITY = "battery_entity";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_CENTER_CLOCK = "center_clock";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_CLIMATE_TABS = "climate_tabs";
@@ -321,14 +330,17 @@ constexpr const char *CARD_CONTRACT_OPTION_NAME_CONFIRM_ON = "confirm_on";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_CONFIRM_YES = "confirm_yes";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_CONFIRMATION_MODE = "confirmation_mode";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_CONFIRMATION_REQUIRED = "confirmation_required";
+constexpr const char *CARD_CONTRACT_OPTION_NAME_CONSUMPTION = "consumption";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_COVER_ART_DETAILS = "cover_art_details";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_COVER_ART_SECONDARY_ENTITY = "cover_art_secondary_entity";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_COVER_MODE = "cover_mode";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_COVER_POSITION = "cover_position";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_COVER_TABS = "cover_tabs";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_DATE_TIME_MODE = "date_time_mode";
+constexpr const char *CARD_CONTRACT_OPTION_NAME_DISPLAY_MODE = "display_mode";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_FAN_LIGHT_ENTITY = "fan_light_entity";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_FAN_TABS = "fan_tabs";
+constexpr const char *CARD_CONTRACT_OPTION_NAME_FROM_GRID = "from_grid";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_GARAGE_MODE = "garage_mode";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_GATE_MODE = "gate_mode";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_HIDDEN = "hidden";
@@ -342,16 +354,21 @@ constexpr const char *CARD_CONTRACT_OPTION_NAME_IMAGE_MODAL_REFRESH_INTERVAL = "
 constexpr const char *CARD_CONTRACT_OPTION_NAME_IMAGE_MODAL_REFRESH_MODE = "image_modal_refresh_mode";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_IMAGE_MODAL_REFRESH_TRIGGER = "image_modal_refresh_trigger";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_INTERNAL_MODE = "internal_mode";
+constexpr const char *CARD_CONTRACT_OPTION_NAME_INVERT_PRODUCTION = "invert_production";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_LABEL_DISPLAY = "label_display";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_LARGE_NUMBERS = "large_numbers";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_LAWN_MOWER_MODE = "lawn_mower_mode";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_LIGHT_TABS = "light_tabs";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_LOCK_MODE = "lock_mode";
+constexpr const char *CARD_CONTRACT_OPTION_NAME_MAX_POWER = "max_power";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_MEDIA_COVER_ART = "media_cover_art";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_MEDIA_DISPLAY = "media_display";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_MEDIA_MODE = "media_mode";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_MEDIA_NOW_PLAYING_CONTROLS = "media_now_playing_controls";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_MEDIA_TABS = "media_tabs";
+constexpr const char *CARD_CONTRACT_OPTION_NAME_MODAL_LAYOUT = "modal_layout";
+constexpr const char *CARD_CONTRACT_OPTION_NAME_MODE = "mode";
+constexpr const char *CARD_CONTRACT_OPTION_NAME_NET = "net";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_NUMBER_DISPLAY = "number_display";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_ON_PATTERN = "on_pattern";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_PASS64 = "pass64";
@@ -364,6 +381,7 @@ constexpr const char *CARD_CONTRACT_OPTION_NAME_PLAYLIST_PLAYER_LABEL = "playlis
 constexpr const char *CARD_CONTRACT_OPTION_NAME_PLAYLIST_PLAYER_SOURCE = "playlist_player_source";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_POWER_ENTITY = "power_entity";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_PRESSURE_SOURCE = "pressure_source";
+constexpr const char *CARD_CONTRACT_OPTION_NAME_PRODUCTION = "production";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_RAINFALL_SOURCE = "rainfall_source";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_SCREENSAVER_ON_LOCK = "screensaver_on_lock";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_SCRIPT_FIELDS = "script_fields";
@@ -388,6 +406,8 @@ constexpr const char *CARD_CONTRACT_OPTION_NAME_TEMPERATURE_STEP = "temperature_
 constexpr const char *CARD_CONTRACT_OPTION_NAME_THRESHOLD_COLORS = "threshold_colors";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_TIME_UNIT = "time_unit";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_TITLE_SOURCE = "title_source";
+constexpr const char *CARD_CONTRACT_OPTION_NAME_TO_GRID = "to_grid";
+constexpr const char *CARD_CONTRACT_OPTION_NAME_URGENT_MINUTES = "urgent_minutes";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_VACUUM_MODE = "vacuum_mode";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_VOLUME_MAX = "volume_max";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_WEATHER_MODE = "weather_mode";
@@ -646,6 +666,8 @@ inline const char *card_contract_card_label(const std::string &type) {
   if (type == "weather_forecast") return "Weather Forecast";
   if (type == "flights") return "Flights";
   if (type == "gpio_relay") return "GPIO Relay";
+  if (type == "solar") return "Solar";
+  if (type == "ha_calendar") return "Calendar";
   return type.empty() ? "Switch" : type.c_str();
 }
 
@@ -696,6 +718,8 @@ inline bool card_contract_allow_in_subpage(const std::string &type) {
   if (type == "weather_forecast") return true;
   if (type == "flights") return true;
   if (type == "gpio_relay") return true;
+  if (type == "solar") return true;
+  if (type == "ha_calendar") return true;
   return false;
 }
 
@@ -746,6 +770,8 @@ inline const char *card_contract_default_icon_name(const std::string &type) {
   if (type == "weather_forecast") return "Auto";
   if (type == "flights") return "Travel";
   if (type == "gpio_relay") return "Lightbulb Outline";
+  if (type == "solar") return "Solar Power";
+  if (type == "ha_calendar") return "Auto";
   return "Auto";
 }
 
@@ -796,6 +822,8 @@ inline const char *card_contract_default_icon_on_name(const std::string &type) {
   if (type == "weather_forecast") return "Auto";
   if (type == "flights") return "Auto";
   if (type == "gpio_relay") return "Lightbulb";
+  if (type == "solar") return "Auto";
+  if (type == "ha_calendar") return "Auto";
   return "Auto";
 }
 

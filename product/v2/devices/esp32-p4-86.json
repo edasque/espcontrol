@@ -152,6 +152,9 @@
         "extraPackages": {
           "speaker_output": "!include ../../common/device/speaker_output_p4.yaml"
         }
+      },
+      "fonts": {
+        "tiny": "font_text_tiny"
       }
     }
   },

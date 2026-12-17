@@ -33,6 +33,8 @@ enum class Family : uint8_t {
   SCREENSAVER,
   SENSOR,
   SLIDER,
+  SOLAR,
+  HA_CALENDAR,
   SUBPAGE,
   VACUUM,
   WEATHER,

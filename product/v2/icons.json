@@ -2688,6 +2688,16 @@
       "name": "Airplane Mode Inactive",
       "codepoint": "F4080",
       "mdi": "material-symbol-airplanemode-inactive"
+    },
+    {
+      "name": "Calendar Check",
+      "codepoint": "F00EF",
+      "mdi": "calendar-check"
+    },
+    {
+      "name": "Home Lightning Bolt",
+      "codepoint": "F1903",
+      "mdi": "home-lightning-bolt"
     }
   ],
   "domain_defaults": {

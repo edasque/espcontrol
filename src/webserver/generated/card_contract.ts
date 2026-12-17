@@ -4973,6 +4973,134 @@ export const CARD_CONTRACT_CARDS: Readonly<Record<string, CardTypeSpec>> = {
       "precision": "",
       "options": ""
     }
+  },
+  "solar": {
+    "label": "Solar",
+    "allowInSubpage": true,
+    "domains": [
+      "sensor"
+    ],
+    "options": [
+      {
+        "name": "mode",
+        "label": "Mode",
+        "kind": "choice",
+        "values": [
+          "live",
+          "today",
+          "flow"
+        ],
+        "defaultValue": "live"
+      },
+      {
+        "name": "production",
+        "label": "Production",
+        "kind": "text"
+      },
+      {
+        "name": "invert_production",
+        "label": "Invert Production",
+        "kind": "flag"
+      },
+      {
+        "name": "consumption",
+        "label": "Consumption",
+        "kind": "text"
+      },
+      {
+        "name": "net",
+        "label": "Net Production",
+        "kind": "text"
+      },
+      {
+        "name": "battery",
+        "label": "Battery",
+        "kind": "text"
+      },
+      {
+        "name": "from_grid",
+        "label": "From Grid",
+        "kind": "text"
+      },
+      {
+        "name": "to_grid",
+        "label": "To Grid",
+        "kind": "text"
+      },
+      {
+        "name": "max_power",
+        "label": "Max Power (kW)",
+        "kind": "number",
+        "defaultValue": "0",
+        "omitDefault": true,
+        "min": 0,
+        "step": 0.1
+      }
+    ],
+    "default": {
+      "entity": "",
+      "label": "Solar",
+      "icon": "Solar Power",
+      "icon_on": "Auto",
+      "sensor": "",
+      "unit": "",
+      "type": "solar",
+      "precision": "",
+      "options": "mode=live"
+    }
+  },
+  "ha_calendar": {
+    "label": "Calendar",
+    "allowInSubpage": true,
+    "domains": [
+      "calendar"
+    ],
+    "options": [
+      {
+        "name": "display_mode",
+        "label": "Display Mode",
+        "kind": "choice",
+        "values": [
+          "",
+          "current"
+        ],
+        "defaultValue": ""
+      },
+      {
+        "name": "modal_layout",
+        "label": "Modal Layout",
+        "kind": "choice",
+        "values": [
+          "",
+          "column"
+        ],
+        "defaultValue": ""
+      },
+      {
+        "name": "urgent_minutes",
+        "label": "Minutes before event",
+        "kind": "choice",
+        "values": [
+          "1",
+          "2",
+          "3",
+          "5",
+          "10"
+        ],
+        "defaultValue": "5"
+      }
+    ],
+    "default": {
+      "entity": "",
+      "label": "",
+      "icon": "Auto",
+      "icon_on": "Auto",
+      "sensor": "",
+      "unit": "",
+      "type": "ha_calendar",
+      "precision": "",
+      "options": ""
+    }
   }
 };
 export const CARD_RUNTIME_SPECS: Readonly<Record<string, CardRuntimeSpec>> = {
@@ -5553,6 +5681,30 @@ export const CARD_RUNTIME_SPECS: Readonly<Record<string, CardRuntimeSpec>> = {
       "runtimeAllocation": false,
       "subpage": true
     }
+  },
+  "solar": {
+    "driver": "solar",
+    "capabilities": {
+      "informationOnly": true,
+      "subscriptions": true,
+      "actions": true,
+      "numericControl": false,
+      "modal": true,
+      "runtimeAllocation": true,
+      "subpage": true
+    }
+  },
+  "ha_calendar": {
+    "driver": "ha_calendar",
+    "capabilities": {
+      "informationOnly": true,
+      "subscriptions": true,
+      "actions": true,
+      "numericControl": false,
+      "modal": true,
+      "runtimeAllocation": true,
+      "subpage": true
+    }
   }
 };
 export const CARD_CONTRACT_MIGRATION_ALIASES: Readonly<Record<string, Partial<CardConfig>>> = {
@@ -5697,6 +5849,7 @@ export const CARD_CONTRACT_OPTION_NAMES: Readonly<Record<string, string>> = {
   "active_color": "active_color",
   "alarm_card_type": "alarm_card_type",
   "area": "area",
+  "battery": "battery",
   "battery_entity": "battery_entity",
   "center_clock": "center_clock",
   "climate_tabs": "climate_tabs",
@@ -5708,14 +5861,17 @@ export const CARD_CONTRACT_OPTION_NAMES: Readonly<Record<string, string>> = {
   "confirm_yes": "confirm_yes",
   "confirmation_mode": "confirmation_mode",
   "confirmation_required": "confirmation_required",
+  "consumption": "consumption",
   "cover_art_details": "cover_art_details",
   "cover_art_secondary_entity": "cover_art_secondary_entity",
   "cover_mode": "cover_mode",
   "cover_position": "cover_position",
   "cover_tabs": "cover_tabs",
   "date_time_mode": "date_time_mode",
+  "display_mode": "display_mode",
   "fan_light_entity": "fan_light_entity",
   "fan_tabs": "fan_tabs",
+  "from_grid": "from_grid",
   "garage_mode": "garage_mode",
   "gate_mode": "gate_mode",
   "hidden": "hidden",
@@ -5729,16 +5885,21 @@ export const CARD_CONTRACT_OPTION_NAMES: Readonly<Record<string, string>> = {
   "image_modal_refresh_mode": "image_modal_refresh_mode",
   "image_modal_refresh_trigger": "image_modal_refresh_trigger",
   "internal_mode": "internal_mode",
+  "invert_production": "invert_production",
   "label_display": "label_display",
   "large_numbers": "large_numbers",
   "lawn_mower_mode": "lawn_mower_mode",
   "light_tabs": "light_tabs",
   "lock_mode": "lock_mode",
+  "max_power": "max_power",
   "media_cover_art": "media_cover_art",
   "media_display": "media_display",
   "media_mode": "media_mode",
   "media_now_playing_controls": "media_now_playing_controls",
   "media_tabs": "media_tabs",
+  "modal_layout": "modal_layout",
+  "mode": "mode",
+  "net": "net",
   "number_display": "number_display",
   "on_pattern": "on_pattern",
   "pass64": "pass64",
@@ -5751,6 +5912,7 @@ export const CARD_CONTRACT_OPTION_NAMES: Readonly<Record<string, string>> = {
   "playlist_player_source": "playlist_player_source",
   "power_entity": "power_entity",
   "pressure_source": "pressure_source",
+  "production": "production",
   "rainfall_source": "rainfall_source",
   "screensaver_on_lock": "screensaver_on_lock",
   "script_fields": "script_fields",
@@ -5775,6 +5937,8 @@ export const CARD_CONTRACT_OPTION_NAMES: Readonly<Record<string, string>> = {
   "threshold_colors": "threshold_colors",
   "time_unit": "time_unit",
   "title_source": "title_source",
+  "to_grid": "to_grid",
+  "urgent_minutes": "urgent_minutes",
   "vacuum_mode": "vacuum_mode",
   "volume_max": "volume_max",
   "weather_mode": "weather_mode",
