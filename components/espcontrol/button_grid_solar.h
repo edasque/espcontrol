@@ -33,8 +33,8 @@ struct SolarCardCtx {
   const lv_font_t *value_font = nullptr;
   const lv_font_t *label_font = nullptr;
   const lv_font_t *icon_font = nullptr;
-  uint32_t accent_color = DEFAULT_SLIDER_COLOR;
-  uint32_t off_color = DEFAULT_OFF_COLOR;
+  uint32_t accent_color = DEFAULT_ACCENT_COLOR;
+  uint32_t off_color = theme_display_color(current_theme().surface_card);
   int width_compensation_percent = 100;
   std::string mode;  // "live" or "today"
   bool invert_production = false;
@@ -217,7 +217,7 @@ inline void solar_apply_card_face(SolarCardCtx *ctx) {
       lv_obj_clear_flag(ctx->value_lbl, LV_OBJ_FLAG_HIDDEN);
     } else {
       lv_label_set_text(ctx->value_lbl, "--");
-      lv_obj_set_style_text_color(ctx->value_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+      lv_obj_set_style_text_color(ctx->value_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
     }
   }
 
@@ -226,7 +226,7 @@ inline void solar_apply_card_face(SolarCardCtx *ctx) {
   if (ctx->unit_lbl) {
     if (ctx->label_font) lv_obj_set_style_text_font(ctx->unit_lbl, ctx->label_font, LV_PART_MAIN);
     lv_label_set_text(ctx->unit_lbl, hero.has ? hero.unit.c_str() : "");
-    lv_obj_set_style_text_color(ctx->unit_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+    lv_obj_set_style_text_color(ctx->unit_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
     // Tuck the unit tight against the number (cancels the flex gap/font side
     // bearing) and re-center the value+unit pair now that its combined width
     // has changed, so longer readings like "13.1 kWh" stay clear of a 1x1
@@ -246,7 +246,7 @@ inline void solar_apply_card_face(SolarCardCtx *ctx) {
     lv_label_set_text(ctx->label_lbl,
       hero.has ? hero.label.c_str()
                : (ctx->mode == "today" ? "Solar Today" : "Solar"));
-    lv_obj_set_style_text_color(ctx->label_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+    lv_obj_set_style_text_color(ctx->label_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
   }
 
   // Solar glyph at bottom-right (always shown, accent colored).
@@ -270,7 +270,7 @@ inline void solar_apply_card_face(SolarCardCtx *ctx) {
       std::string batt_text = ctx->battery.value;
       if (!ctx->battery.unit.empty()) batt_text += ctx->battery.unit;
       lv_label_set_text(ctx->corner_lbl, batt_text.c_str());
-      lv_obj_set_style_text_color(ctx->corner_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+      lv_obj_set_style_text_color(ctx->corner_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
       lv_obj_align(ctx->corner_lbl, LV_ALIGN_TOP_RIGHT, 0, 0);
       lv_obj_clear_flag(ctx->corner_lbl, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -370,7 +370,7 @@ inline void solar_open_modal(SolarCardCtx *ctx) {
     content_w - layout.back_size - gap,
     ctx->label_font,
     ctx->width_compensation_percent);
-  lv_obj_set_style_text_color(title_lbl, lv_color_hex(DARK_TEXT_MUTED), LV_PART_MAIN);
+  lv_obj_set_style_text_color(title_lbl, lv_color_hex(theme_display_color(current_theme().text_muted)), LV_PART_MAIN);
   lv_obj_update_layout(title_lbl);
   lv_obj_align(title_lbl, LV_ALIGN_TOP_MID, 0, title_y - lv_obj_get_height(title_lbl) / 2);
 
@@ -479,7 +479,7 @@ inline void solar_open_modal(SolarCardCtx *ctx) {
     // Icon (fixed width)
     lv_obj_t *icon = lv_label_create(row);
     lv_label_set_text(icon, find_icon(rs.icon_name));
-    lv_obj_set_style_text_color(icon, lv_color_hex(DARK_TEXT_MUTED), LV_PART_MAIN);
+    lv_obj_set_style_text_color(icon, lv_color_hex(theme_display_color(current_theme().text_muted)), LV_PART_MAIN);
     if (ctx->icon_font) lv_obj_set_style_text_font(icon, ctx->icon_font, LV_PART_MAIN);
     lv_obj_set_width(icon, icon_w);
     lv_obj_set_style_text_align(icon, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
@@ -493,7 +493,7 @@ inline void solar_open_modal(SolarCardCtx *ctx) {
     lv_label_set_text(name_lbl, rs.row_label);
     lv_label_set_long_mode(name_lbl, LV_LABEL_LONG_DOT);
     lv_obj_set_width(name_lbl, label_w);
-    lv_obj_set_style_text_color(name_lbl, lv_color_hex(DARK_TEXT_SOFT), LV_PART_MAIN);
+    lv_obj_set_style_text_color(name_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
     if (ctx->label_font) lv_obj_set_style_text_font(name_lbl, ctx->label_font, LV_PART_MAIN);
 
     // Value + unit — right-aligned, fixed width. Applies the kW/kWh + decimal
@@ -517,7 +517,7 @@ inline void solar_open_modal(SolarCardCtx *ctx) {
     lv_label_set_text(val_lbl, val_with_unit.c_str());
     lv_label_set_long_mode(val_lbl, LV_LABEL_LONG_DOT);
     lv_obj_set_width(val_lbl, value_w);
-    lv_obj_set_style_text_color(val_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+    lv_obj_set_style_text_color(val_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
     lv_obj_set_style_text_align(val_lbl, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
     if (ctx->label_font) lv_obj_set_style_text_font(val_lbl, ctx->label_font, LV_PART_MAIN);
   }
