@@ -14,6 +14,7 @@
 #include "page_cover_toggle_runtime.h"
 #include "page_fan_status_runtime.h"
 #include "page_forecast_runtime.h"
+#include "page_ha_calendar_runtime.h"
 #include "page_light_temperature_runtime.h"
 #include "page_local_relay_runtime.h"
 #include "page_local_sensor_runtime.h"
@@ -86,6 +87,25 @@ class PageHaForecastRequests : public PageForecastRequests {
     return true;
   }
   void cancel(void*, PageForecastToken) override {}
+};
+inline size_t native_calendar_start_calls = 0;
+inline std::string native_calendar_entity;
+inline std::string_view native_calendar_payload;
+inline int64_t native_calendar_epoch = 1800000000;
+class PageHaCalendarRequestsImpl : public PageHaCalendarRequests {
+ public:
+  bool connected() const override { return online; }
+  uint32_t connection_generation() const override { return connection; }
+  uint32_t now_ms() const override { return tick; }
+  int64_t epoch() const override { return native_calendar_epoch; }
+  bool start(void* owner, PageHaCalendarToken token, std::string_view entity, Receive receive) override {
+    ++native_calendar_start_calls;
+    native_calendar_entity = std::string(entity);
+    if (native_calendar_payload.empty()) return false;
+    receive(owner, token, native_calendar_payload, true);
+    return true;
+  }
+  void cancel(void*, PageHaCalendarToken) override {}
 };
 constexpr size_t LOCAL_NUMERIC_PRODUCERS = 1, LOCAL_TEXT_PRODUCERS = 0;
 template <size_t, size_t>
