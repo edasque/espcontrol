@@ -314,8 +314,27 @@ void maximum_live_sensor_dependencies() {
     assert(!bounded.prepare(store));assert(arena.live==0);assert(native.live==0);
   }
 }
+void ha_calendar_entities() {
+  const auto expected=[](std::initializer_list<const char*> entities){
+    std::set<std::string> result;
+    for (const auto* entity : entities)
+      for (const auto* attribute : {"", "message", "start_time", "end_time"})
+        result.insert(std::string(entity)+"/"+attribute);
+    return result;
+  };
+  assert(declarations("calendar.work;;;;;;ha_calendar;;")==expected({"calendar.work"}));
+  // Trimmed, invalid ids skipped, duplicates share channels.
+  assert(declarations(" calendar.work , sensor.x,calendar.Bad,,calendar.home,calendar.work;;;;;;ha_calendar;;")==
+         expected({"calendar.work","calendar.home"}));
+  // The per-card cap matches the runtime: the seventh valid id is not reserved.
+  assert(declarations("calendar.a,calendar.b,calendar.c,calendar.d,calendar.e,calendar.f,calendar.g;;;;;;ha_calendar;;")==
+         expected({"calendar.a","calendar.b","calendar.c","calendar.d","calendar.e","calendar.f"}));
+  assert(declarations(";;;;;;ha_calendar;;").empty());
+  assert(declarations("sensor.x;;;;;;ha_calendar;;").empty());
+}
 }  // namespace
 int main() {
+  ha_calendar_entities();
   reordered_retained_card_membership();
   nested_ancestor_indicators();unlinked_legacy_child_folder_is_rejected();
   alarm_name_dependencies();
