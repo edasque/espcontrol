@@ -59,6 +59,7 @@ class PageHaCalendarGraphStates final : public PageHaCalendarStates {
 struct PageHaCalendarSnapshot {
   int64_t now{0};
   bool fetch_done{false}, loading{false}, failed{false};
+  bool connected{false};  // the request channel is up on the runtime's current connection
   bool next_valid{false};
   time_t next_start{0};
   char next_title[ha_calendar::TITLE_MAX_LEN + 1]{};

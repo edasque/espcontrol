@@ -43,6 +43,7 @@ public:
   PAGE_NATIVE_STYLE(PageMediaVolumeModalEnvironment);
   PAGE_NATIVE_STYLE(PageMediaControlModalEnvironment);
   PAGE_NATIVE_STYLE(PageWeatherModalStyle);
+  PAGE_NATIVE_STYLE(PageHaCalendarModalStyle);
   PAGE_NATIVE_STYLE(PageConfirmationModalEnvironment);
   PAGE_NATIVE_STYLE(PageAlarmModalEnvironment);
   PAGE_NATIVE_STYLE(PageExpandedImageModalEnvironment);
@@ -285,7 +286,7 @@ public:
                     {PageCardCommandKind::DEVICE_ACTION, &device_policy_}}}),
         command_port_(this, grid_valid, &controls_, accepted),
         commands_(state_.graph, command_port_),
-        modals_({allocator, state_.graph, state_.forecasts, state_.alarms,
+        modals_({allocator, state_.graph, state_.forecasts, state_.ha_calendars, state_.alarms,
                  state_.acknowledgements, qr_encoder_, expanded_view_, network,
                  PageNativeSceneState::now, Slots},
                 modal_styles(), {this, grid_valid, local_valid, modal_input}),
@@ -1280,6 +1281,9 @@ private:
     a.forecast = [](void *o, PageBindingToken t) {
       self(o).open(t, ControlModalKind::WEATHER_FORECAST);
     };
+    a.ha_calendar = [](void *o, PageBindingToken t) {
+      self(o).open(t, ControlModalKind::HA_CALENDAR);
+    };
     a.media_control = [](void *o, PageBindingToken t) {
       self(o).open(t, ControlModalKind::MEDIA_CONTROL);
     };
@@ -1392,6 +1396,7 @@ private:
     PAGE_NATIVE_RESOLVER(options, PageOptionSelectModalEnvironment);
     PAGE_NATIVE_RESOLVER(volume, PageMediaVolumeModalEnvironment);
     PAGE_NATIVE_RESOLVER(weather, PageWeatherModalStyle);
+    PAGE_NATIVE_RESOLVER(ha_calendar, PageHaCalendarModalStyle);
     PAGE_NATIVE_RESOLVER(confirmation, PageConfirmationModalEnvironment);
     PAGE_NATIVE_RESOLVER(alarm, PageAlarmModalEnvironment);
     PAGE_NATIVE_RESOLVER(image, PageExpandedImageModalEnvironment);

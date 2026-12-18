@@ -102,6 +102,7 @@ struct PageNativeModalStyles {
   TestStyle<PageMediaVolumeModalEnvironment> volume;
   TestStyle<PageMediaControlModalEnvironment> media;
   PageWeatherModalStyle weather;
+  TestStyle<PageHaCalendarModalStyle> ha_calendar;
   TestStyle<PageConfirmationModalEnvironment> confirmation;
   TestStyle<PageAlarmModalEnvironment> alarm;
   TestStyle<PageExpandedImageModalEnvironment> image;
@@ -110,7 +111,7 @@ struct PageNativeModalStyles {
 };
 struct PageNativeModalSources {
   PageArenaAllocator& allocator; PageEntityStateRuntime& graph; PageForecastRuntime& forecasts;
-  PageAlarmStateRuntime& alarms; PageAlarmAckRuntime& acknowledgements; PageQrEncoder& qr;
+  PageHaCalendarRuntime& calendars; PageAlarmStateRuntime& alarms; PageAlarmAckRuntime& acknowledgements; PageQrEncoder& qr;
   PageExpandedImageView& images; PageNetworkStatusSource& network; uint32_t(*now)(); size_t slots;
 };
 struct PageNativeModalOrigins {
@@ -145,6 +146,10 @@ class PageNativeModalBank : public PageRuntimeResources {
             snapshot.forecast.count)
           return ControlModalKind::WEATHER_FORECAST;
       }
+      if (type == "ha_calendar") {
+        PageHaCalendarSnapshot snapshot;
+        if (owner.resources_calendars.snapshot(card, snapshot)) return ControlModalKind::HA_CALENDAR;
+      }
       if (page_confirmation_policy(store,card).enabled()) return ControlModalKind::SWITCH_CONFIRMATION;
       return ControlModalKind::NONE;
     }
@@ -153,8 +158,10 @@ class PageNativeModalBank : public PageRuntimeResources {
     bool ready() const override { return page_native_command_ready() && !(context && context->retired && owner.held_retirement); }
     bool connected() const override { return online; }
     uint32_t connection_generation() const override { return connection; }
-    bool connected_for(ControlModalKind t) const override { return t==ControlModalKind::NETWORK_STATUS || online; }
-    uint32_t connection_generation_for(ControlModalKind t) const override { return t==ControlModalKind::NETWORK_STATUS?0:connection; }
+    // Like the production families: local settings and cached calendar events stay available offline.
+    static bool offline_kind(ControlModalKind t) { return t==ControlModalKind::NETWORK_STATUS || t==ControlModalKind::HA_CALENDAR; }
+    bool connected_for(ControlModalKind t) const override { return offline_kind(t) || online; }
+    uint32_t connection_generation_for(ControlModalKind t) const override { return offline_kind(t)?0:connection; }
     void* create(const PageStore& store,ConfigurationHandle card,PageModalToken token) override {
       assert(!context); context=new Context; context->token=token;
       const auto& row=*store.card(card);
@@ -178,6 +185,7 @@ class PageNativeModalBank : public PageRuntimeResources {
       if (t.kind==ControlModalKind::IMAGE_CARD) { PageExpandedImageModalEnvironment e; if (s.image.covered) s.image.covered(s.image.owner,true); return s.image.resolve(s.image.owner,t,c,e); }
       if (t.kind==ControlModalKind::WIFI_QR) { PageWifiQrModalEnvironment e; return s.wifi.resolve(s.wifi.owner,t,c,e); }
       if (t.kind==ControlModalKind::WEATHER_FORECAST) { PageWeatherModalStyle e; return s.weather.resolve(s.weather.owner,t,c,e); }
+      if (t.kind==ControlModalKind::HA_CALENDAR) { PageHaCalendarModalStyle e; return s.ha_calendar.resolve(s.ha_calendar.owner,t,c,e); }
       if (t.kind==ControlModalKind::SWITCH_CONFIRMATION) { PageConfirmationModalEnvironment e; return s.confirmation.resolve(s.confirmation.owner,t,c,e) && owner.confirm.bind(t,c); }
       if (t.kind==ControlModalKind::NETWORK_STATUS) { PageNetworkStatusEnvironment e; s.network.settings(s.network.owner,true); return s.network.resolve(s.network.owner,local,t,e); }
       return false;
@@ -215,6 +223,7 @@ class PageNativeModalBank : public PageRuntimeResources {
   PageConfirmationRuntime confirm;
   PageAlarmCommands alarm;
   PageForecastRuntime& resources_forecasts;
+  PageHaCalendarRuntime& resources_calendars;
   PageNativeModalOrigins origins;
   PageNativeModalStyles styles;
   PageModalRuntime runtime_;
@@ -223,6 +232,7 @@ class PageNativeModalBank : public PageRuntimeResources {
   PageNativeModalBank(PageNativeModalSources source,PageNativeModalStyles style,PageNativeModalOrigins origin)
       :port(*this),confirm_port(*this),confirm(source.graph,confirm_port),
        alarm(source.graph,source.alarms,source.acknowledgements,alarm_port),resources_forecasts(source.forecasts),
+       resources_calendars(source.calendars),
        origins(origin),styles(style),
        runtime_(port,1,origin.owner,origin.interactive),resources({{&runtime_,&confirm,&alarm}}) { instance=this; }
   ~PageNativeModalBank() override { instance=nullptr; }
@@ -274,6 +284,7 @@ struct Styles : PageNativeSceneStyles {
   TEST_STYLE(PageMediaVolumeModalEnvironment)
   TEST_STYLE(PageMediaControlModalEnvironment)
   TEST_STYLE(PageWeatherModalStyle)
+  TEST_STYLE(PageHaCalendarModalStyle)
   TEST_STYLE(PageConfirmationModalEnvironment)
   TEST_STYLE(PageAlarmModalEnvironment)
   TEST_STYLE(PageExpandedImageModalEnvironment)
@@ -1791,6 +1802,24 @@ template <size_t ProfileIndex> void main_grid_card_modes() {
       assert(std::string_view(lv_label_get_text(widget.label)) == "Planning" &&
              std::string_view(lv_label_get_text(widget.value)) == "1" &&
              std::string_view(lv_label_get_text(widget.unit)) == "h");
+      // Tapping the card opens the events panel for its source page, offline too.
+      assert(lv_obj_has_flag(widget.button, LV_OBJ_FLAG_CLICKABLE));
+      auto& navigation = static_cast<ApplicationSceneNavigation&>(*h.scene);
+      auto& modal = PageNativeModalBank::instance->runtime();
+      h.styles.page = NO_PAGE;
+      click(widget.button);
+      h.scene->loop();
+      assert(h.styles.page == 0 && modal.token().kind == ControlModalKind::HA_CALENDAR);
+      navigation.close_modal();
+      h.scene->loop();
+      assert(modal.token().kind == ControlModalKind::NONE);
+      online = false;
+      click(widget.button);
+      h.scene->loop();
+      assert(modal.token().kind == ControlModalKind::HA_CALENDAR);
+      navigation.close_modal();
+      h.scene->loop();
+      online = true;
     }
     if (type == "solar") assert(std::string_view(lv_label_get_text(widget.label)) != "Configure");
     ++count;

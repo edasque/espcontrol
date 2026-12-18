@@ -148,6 +148,23 @@ public:
     e.radius = profile_.radius;
     return true;
   }
+  // Same fonts as the legacy Calendar panel (button_grid_grid.h).
+  bool resolve(const PageStore &store, PageId page, PageModalToken token,
+               const ParsedCfg &config,
+               PageHaCalendarModalStyle &e) const override {
+    if (!source(store, page, token))
+      return false;
+    const auto &d = profile_.display;
+    e.label_font = fonts(page).label;
+    e.small_font = display_climate_option_value_font(d);
+    e.tiny_font = display_tiny_font(d);
+    e.icon_font = display_icon_font(d);
+    e.chrome_icon_font = display_climate_card_icon_font(d);
+    e.accent_color = palette(config).on_val;
+    e.width_compensation_percent = display_main_width_percent(d);
+    e.radius = profile_.radius;
+    return true;
+  }
   bool resolve(const PageStore &store, PageId page, PageModalToken token,
                const ParsedCfg &config,
                PageConfirmationModalEnvironment &e) const override {
