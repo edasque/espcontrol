@@ -1025,12 +1025,11 @@ void ha_calendar_profile(const DeviceUiLimits& limits) {
            std::string_view(basic_card_default_label(d)) == "Calendar");
   }
   {
-    // Solar still renders the inert placeholder until its port lands.
-    Fixture fixture(limits, "sensor.solar;Sun;;;;;solar;;mode=live");
+    // Solar is native too: no fork card type renders the placeholder any more.
+    Fixture fixture(limits, ";Sun;;;;;solar;;mode=live");
     BasicCardDefinition d;
     assert(prepare_basic_card(fixture.store, 0, d));
-    assert(d.kind == BasicCardKind::EMPTY && d.label == "Sun" &&
-           std::string_view(d.default_label) == "Unavailable");
+    assert(d.kind == BasicCardKind::SOLAR);
   }
   constexpr int64_t T = 1800000000;
   for (bool current : {false, true}) {
@@ -1107,6 +1106,93 @@ void ha_calendar_profile(const DeviceUiLimits& limits) {
     // A stale configuration handle reads as no poll data.
     assert(read_basic_ha_calendar(d, {18, 0}, graph, nullptr, &runtime).ha_calendar.phase == Phase::NO_DATA);
     runtime.retire_active();
+    graph.retire_active();
+  }
+}
+void solar_profile(const DeviceUiLimits& limits) {
+  {
+    // Options only; the entity, sensor, unit and icon fields are ignored.
+    Fixture fixture(limits, "sensor.ignored;Sun;Flash;Flash;sensor.x;W;solar;;m=flow,p=prod,inv,mp=8.5");
+    BasicCardDefinition d;
+    TextPool text;
+    assert(prepare_basic_card(fixture.store, 0, d, &text));
+    assert(d.kind == BasicCardKind::SOLAR && d.solar.mode == solar::Mode::FLOW && d.solar.invert &&
+           d.solar.max_power_kw() == 8.5f && d.solar_options() == "m=flow,p=prod,inv,mp=8.5");
+    assert(d.sensor.empty() && d.unit.empty() && d.icon == "Solar Power" && d.icon_on == d.icon && !d.ha_input &&
+           d.supporting_information == BasicSupportingInformation::OFF);
+    assert(std::string_view(basic_card_default_label(d)) == "Solar");
+  }
+  {
+    // Long keys, the web editor's flag spelling and defaults; huge max power is capped.
+    Fixture fixture(limits, ";;;;;;solar;;mode=today,invert_production=1,max_power=99999");
+    BasicCardDefinition d;
+    assert(prepare_basic_card(fixture.store, 0, d));
+    assert(d.solar.mode == solar::Mode::TODAY && d.solar.invert && d.solar.max_power_kw() == 655.35f);
+    Fixture bare(limits, ";;;;;;solar;;");
+    assert(prepare_basic_card(bare.store, 0, d));
+    assert(d.kind == BasicCardKind::SOLAR && d.solar.mode == solar::Mode::LIVE && !d.solar.invert &&
+           d.solar.max_power_kw() == 0.0f);
+  }
+  for (const char* mode : {"live", "today", "flow"}) {
+    Fixture fixture(limits, std::string(";;;;;;solar;;m=") + mode +
+                                ",p=prod,c=sensor.home,n=,b=batt,fg=grid_in,tg=grid_out");
+    BasicCardDefinition d;
+    assert(prepare_basic_card(fixture.store, 0, d));
+    Arena arena;
+    Subscriptions subscriptions;
+    PageCardDependencies deps;
+    PageEntityStateRuntime graph(deps, arena, subscriptions, {32, 32, 2048});
+    assert(graph.prepare(fixture.store));
+    graph.activate_prepared(fixture.store);
+    const auto read = [&]() { return read_basic_solar(d, {17, 0}, graph); };
+    const bool today = std::strcmp(mode, "today") == 0;
+    // Nothing known yet: "--" and the placeholder label, no corner.
+    auto value = read();
+    assert(value.numeric && !value.solar.has && std::strcmp(value.number, "--") == 0 &&
+           value.label == (today ? "Solar Today" : "Solar") && value.solar.corner[0] == '\0');
+    // The generic reader dispatches to the same face.
+    assert(!read_basic_card(d, {17, 0}, graph).solar.has);
+    // Production only.
+    subscriptions.send("sensor.prod", "unit_of_measurement", "W");
+    subscriptions.send("sensor.prod", "", "2400");
+    value = read();
+    assert(value.solar.has && !value.solar.negative && value.label == (today ? "Today" : "Live"));
+    assert(std::strcmp(value.number, today ? "2.4" : "2400") == 0 &&
+           std::strcmp(value.solar.unit, today ? "kW" : "W") == 0);
+    // Production − consumption with the same unit; importing shows negative.
+    subscriptions.send("sensor.home", "unit_of_measurement", "W");
+    subscriptions.send("sensor.home", "", "3400");
+    value = read();
+    assert(value.solar.negative && std::strcmp(value.number, today ? "-1.0" : "-1000") == 0);
+    // Battery corner with its unit; unavailable and unknown states hide it.
+    subscriptions.send("sensor.batt", "unit_of_measurement", "%");
+    subscriptions.send("sensor.batt", "", "85");
+    assert(std::strcmp(read().solar.corner, "85%") == 0);
+    subscriptions.send("sensor.batt", "", "unavailable");
+    assert(read().solar.corner[0] == '\0');
+    // Unavailable production falls through to the first other sensor.
+    subscriptions.send("sensor.prod", "", "unknown");
+    value = read();
+    assert(value.solar.has && std::strcmp(value.number, today ? "3.4" : "3400") == 0);
+    // Translated labels.
+    const auto translate = [](const char* key) -> const char* {
+      return std::strcmp(key, "Live") == 0 ? "Direct" : std::strcmp(key, "Today") == 0 ? "Aujourd'hui" : nullptr;
+    };
+    value = read_basic_solar(d, {17, 0}, graph, translate);
+    assert(value.label == (today ? "Aujourd'hui" : "Direct"));
+    // Fields as the panel and Flow diagram read them.
+    solar::Fields fields;
+    read_basic_solar_fields(d, {17, 0}, graph, fields);
+    assert(fields[solar::PRODUCTION].configured && !fields[solar::PRODUCTION].available &&
+           fields[solar::CONSUMPTION].available && fields[solar::CONSUMPTION].value == "3400" &&
+           fields[solar::CONSUMPTION].unit == "W" && !fields[solar::NET].configured &&
+           fields[solar::FROM_GRID].configured && !fields[solar::FROM_GRID].available);
+    // Steady-state reads allocate nothing.
+    const auto before = allocations;
+    for (int n = 0; n < 100; ++n) (void)read();
+    assert(allocations == before);
+    // A stale configuration handle reads nothing.
+    assert(!read_basic_solar(d, {18, 0}, graph).solar.has);
     graph.retire_active();
   }
 }
@@ -2434,6 +2520,7 @@ int main() {
     cleaning_profile(limits);
     calendar_profile(limits);
     ha_calendar_profile(limits);
+    solar_profile(limits);
     clock_profile(limits);
     number_layout_profile(limits);
     alarm_profile(limits);
