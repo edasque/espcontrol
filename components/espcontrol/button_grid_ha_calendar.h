@@ -9,11 +9,12 @@
 // the native page renderer shares.
 
 #include "ha_calendar_logic.h"
+// The events panel (shell, rows, status lines) is shared with the native page
+// renderer; this file keeps the legacy card's own request flow and lifetime.
+#include "ha_calendar_modal_ui.h"
 
 constexpr uint32_t HA_CALENDAR_CTX_MAGIC = 0x43414C43;  // CALC
-constexpr int      HA_CALENDAR_MAX_EVENTS = 24;
 constexpr size_t   HA_CALENDAR_TITLE_MAX_LEN = espcontrol::ha_calendar::TITLE_MAX_LEN;
-constexpr size_t   HA_CALENDAR_TIME_DISPLAY_MAX_LEN = 8;  // "H:MM\0"
 constexpr size_t   HA_CALENDAR_RESPONSE_MAX_LEN = espcontrol::ha_calendar::RESPONSE_MAX_LEN;
 constexpr uint32_t HA_CALENDAR_REQUEST_TIMEOUT_MS = 15000;
 constexpr int      HA_CALENDAR_URGENT_SECS = static_cast<int>(espcontrol::ha_calendar::JUST_STARTED_SECS);  // 5 minutes
@@ -29,14 +30,6 @@ constexpr int      HA_CALENDAR_HM_UNIT_GAP_ONE = -13;
 constexpr int      HA_CALENDAR_HM_GROUP_GAP = 2;
 
 // ── Structs ──────────────────────────────────────────────────────────────────
-
-struct HaCalendarEventRow {
-  char title[HA_CALENDAR_TITLE_MAX_LEN + 1] = {};
-  char start_display[HA_CALENDAR_TIME_DISPLAY_MAX_LEN] = {};
-  char end_display[HA_CALENDAR_TIME_DISPLAY_MAX_LEN] = {};
-  time_t start_epoch = 0;
-  time_t end_epoch = 0;
-};
 
 struct HaCalendarEntityState {
   std::string entity_id;
@@ -95,14 +88,10 @@ struct HaCalendarCardCtx {
 };
 
 struct HaCalendarModalUi {
-  lv_obj_t *overlay = nullptr;
-  lv_obj_t *panel = nullptr;
-  lv_obj_t *close_btn = nullptr;
-  lv_obj_t *title_lbl = nullptr;
-  lv_obj_t *list = nullptr;
-  lv_obj_t *status_lbl = nullptr;
+  HaCalendarModalView view;    // shared panel widgets
+  HaCalendarModalStyle style;  // captured from the card at open
   HaCalendarCardCtx *active = nullptr;
-  HaCalendarEventRow events[HA_CALENDAR_MAX_EVENTS];
+  espcontrol::ha_calendar::Event events[HA_CALENDAR_MAX_EVENTS];
   int event_count = 0;
   int pending_entity_count = 0;  // decrements as responses arrive; render when 0
   uint32_t started_ms = 0;
@@ -669,41 +658,18 @@ inline void subscribe_ha_calendar_attributes(HaCalendarCardCtx *ctx) {
 
 inline void ha_calendar_modal_set_status(const char *text) {
   HaCalendarModalUi &ui = ha_calendar_modal_ui();
-  bool wants = text && text[0];
-  if (!wants && !ui.status_lbl) return;
-  if (!ui.status_lbl && ui.list) {
-    ui.status_lbl = lv_label_create(ui.list);
-    lv_label_set_long_mode(ui.status_lbl, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(ui.status_lbl, lv_pct(100));
-    lv_obj_set_style_text_color(ui.status_lbl, lv_color_hex(theme_display_color(current_theme().text_muted)), LV_PART_MAIN);
-    lv_obj_set_style_text_align(ui.status_lbl, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-    if (ui.active && ui.active->label_font)
-      lv_obj_set_style_text_font(ui.status_lbl, ui.active->label_font, LV_PART_MAIN);
-  }
-  if (!ui.status_lbl) return;
-  lv_label_set_text(ui.status_lbl, text ? text : "");
-  if (wants) lv_obj_clear_flag(ui.status_lbl, LV_OBJ_FLAG_HIDDEN);
-  else lv_obj_add_flag(ui.status_lbl, LV_OBJ_FLAG_HIDDEN);
+  ha_calendar_modal_view_set_status(ui.view, ui.style, text);
 }
 
 inline void ha_calendar_modal_hide() {
   HaCalendarModalUi &ui = ha_calendar_modal_ui();
   if (ui.refresh_timer) { lv_timer_del(ui.refresh_timer); ui.refresh_timer = nullptr; }
   ui.active = nullptr;
-  control_modal_delete_overlay(ControlModalKind::HA_CALENDAR, ui.overlay);
+  control_modal_delete_overlay(ControlModalKind::HA_CALENDAR, ui.view.overlay);
   ui = HaCalendarModalUi();
 }
 
 // ── Modal: event parsing ─────────────────────────────────────────────────────
-
-// Parse "start_epoch|end_epoch|title\n" lines returned by calendar.get_events.
-// Device 12h/24h clock format. The time tick (time.yaml) publishes the device's
-// "Screen: Clock Format" here so the modal can format event times to match.
-inline bool &ha_calendar_use_12h_flag() {
-  static bool v = false;
-  return v;
-}
-inline void ha_calendar_set_use_12h(bool v) { ha_calendar_use_12h_flag() = v; }
 
 // In "Auto (Home Assistant)" timezone mode ESPHome keeps the Home Assistant
 // timezone internally and leaves the C library TZ unset, so localtime/mktime
@@ -739,344 +705,25 @@ inline espcontrol::ha_calendar::Event *ha_calendar_parse_scratch() {
   return events;
 }
 
+// Parse "start_epoch|end_epoch|title\n" lines returned by calendar.get_events
+// and append them to the open panel's event list.
 inline void ha_calendar_parse_and_merge(const char *payload) {
   if (!payload || !payload[0]) return;
   HaCalendarModalUi &ui = ha_calendar_modal_ui();
   if (ui.event_count >= HA_CALENDAR_MAX_EVENTS) return;
-  auto *parsed = ha_calendar_parse_scratch();
   const size_t count = espcontrol::ha_calendar::parse_events(
-    payload, parsed, static_cast<size_t>(HA_CALENDAR_MAX_EVENTS - ui.event_count));
-  for (size_t i = 0; i < count; i++) {
-    HaCalendarEventRow &row = ui.events[ui.event_count++];
-    row.start_epoch = parsed[i].start;
-    row.end_epoch = parsed[i].end;
-    // Format local display times from epoch
-    struct tm *lt = std::localtime(&row.start_epoch);
-    if (lt) ha_calendar_format_hm(row.start_display, sizeof(row.start_display), lt->tm_hour, lt->tm_min);
-    lt = std::localtime(&row.end_epoch);
-    if (lt) ha_calendar_format_hm(row.end_display, sizeof(row.end_display), lt->tm_hour, lt->tm_min);
-    std::memcpy(row.title, parsed[i].title, sizeof(row.title));
-  }
-}
-
-// Insertion sort by start_epoch (small N).
-inline void ha_calendar_sort_events() {
-  HaCalendarModalUi &ui = ha_calendar_modal_ui();
-  for (int i = 1; i < ui.event_count; i++) {
-    HaCalendarEventRow key = ui.events[i];
-    int j = i - 1;
-    while (j >= 0 && ui.events[j].start_epoch > key.start_epoch) {
-      ui.events[j + 1] = ui.events[j];
-      j--;
-    }
-    ui.events[j + 1] = key;
-  }
+    payload, ui.events + ui.event_count, static_cast<size_t>(HA_CALENDAR_MAX_EVENTS - ui.event_count));
+  ui.event_count += static_cast<int>(count);
 }
 
 // ── Modal: rendering ─────────────────────────────────────────────────────────
 
-inline void ha_calendar_render_compact(HaCalendarCardCtx *ctx, lv_coord_t content_w) {
-  HaCalendarModalUi &ui = ha_calendar_modal_ui();
-  if (!ui.list) return;
-  lv_obj_clean(ui.list);
-  ui.status_lbl = nullptr;
-  time_t now = std::time(nullptr);
-
-  for (int i = 0; i < ui.event_count; i++) {
-    HaCalendarEventRow &ev = ui.events[i];
-    bool is_active = ev.start_epoch <= now && ev.end_epoch > now;
-    bool is_urgent = !is_active && ev.start_epoch > now &&
-                     (ev.start_epoch - now) <= ctx->urgent_secs;
-
-    uint32_t title_col = is_active || is_urgent ? ctx->accent_color : theme_display_color(current_theme().text_primary);
-    uint32_t time_col  = is_active ? ctx->accent_color : theme_display_color(current_theme().text_muted);
-
-    lv_obj_t *row = lv_obj_create(ui.list);
-    if (!row) {
-      ESP_LOGW("ha_calendar", "Unable to create calendar modal row");
-      ha_calendar_modal_set_status("Not enough memory");
-      return;
-    }
-    lv_obj_set_width(row, lv_pct(100));
-    lv_obj_set_height(row, LV_SIZE_CONTENT);
-    lv_obj_set_style_radius(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_shadow_width(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_hor(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_ver(row, 6, LV_PART_MAIN);
-    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_layout(row, LV_LAYOUT_FLEX);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    if (is_active) {
-      lv_obj_set_style_bg_opa(row, LV_OPA_20, LV_PART_MAIN);
-      lv_obj_set_style_bg_color(row, lv_color_hex(ctx->accent_color), LV_PART_MAIN);
-    } else {
-      lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
-    }
-
-    const lv_font_t *small_f = ctx->small_font ? ctx->small_font : ctx->label_font;
-    const lv_font_t *tiny_f = ctx->tiny_font ? ctx->tiny_font : small_f;
-
-    // Countdown text
-    char cd[24] = {};
-    if (is_active) {
-      std::strncpy(cd, espcontrol_i18n("Now"), sizeof(cd) - 1);
-    } else if (ev.start_epoch > now) {
-      int64_t secs = static_cast<int64_t>(ev.start_epoch - now);
-      char cdbuf[20] = {};
-      ha_calendar_countdown_text(secs, cdbuf, sizeof(cdbuf));
-      std::snprintf(cd, sizeof(cd), "%s %s", espcontrol_i18n("In"), cdbuf);
-    }
-
-    // Line 1: meeting name on its own, full width (so it isn't squeezed by the
-    // countdown and the scrollbar can't sit on top of the countdown).
-    lv_obj_t *title_lbl = lv_label_create(row);
-    if (!title_lbl) {
-      ESP_LOGW("ha_calendar", "Unable to create calendar modal title");
-      ha_calendar_modal_set_status("Not enough memory");
-      return;
-    }
-    lv_label_set_text(title_lbl, ev.title[0] ? ev.title : espcontrol_i18n("(untitled)"));
-    lv_label_set_long_mode(title_lbl, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(title_lbl, lv_pct(100));
-    lv_obj_set_style_text_color(title_lbl, lv_color_hex(title_col), LV_PART_MAIN);
-    if (small_f) lv_obj_set_style_text_font(title_lbl, small_f, LV_PART_MAIN);
-    apply_width_compensation(title_lbl, ctx->width_compensation_percent);
-
-    // Line 2: time range (left) + countdown (right), on the same baseline.
-    lv_obj_t *bottom = lv_obj_create(row);
-    if (!bottom) {
-      ESP_LOGW("ha_calendar", "Unable to create calendar modal metadata row");
-      ha_calendar_modal_set_status("Not enough memory");
-      return;
-    }
-    lv_obj_set_size(bottom, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(bottom, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(bottom, 0, LV_PART_MAIN);
-    lv_obj_set_style_shadow_width(bottom, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(bottom, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(bottom, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_layout(bottom, LV_LAYOUT_FLEX);
-    lv_obj_set_flex_flow(bottom, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(bottom, LV_FLEX_ALIGN_SPACE_BETWEEN,
-                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-    char time_range[20] = {};
-    std::snprintf(time_range, sizeof(time_range), "%s \xe2\x80\x93 %s",
-      ev.start_display, ev.end_display);
-    lv_obj_t *time_lbl = lv_label_create(bottom);
-    if (!time_lbl) {
-      ESP_LOGW("ha_calendar", "Unable to create calendar modal time label");
-      ha_calendar_modal_set_status("Not enough memory");
-      return;
-    }
-    lv_label_set_text(time_lbl, time_range);
-    lv_obj_set_style_text_color(time_lbl, lv_color_hex(time_col), LV_PART_MAIN);
-    if (tiny_f) lv_obj_set_style_text_font(time_lbl, tiny_f, LV_PART_MAIN);
-
-    lv_obj_t *cd_lbl = lv_label_create(bottom);
-    if (!cd_lbl) {
-      ESP_LOGW("ha_calendar", "Unable to create calendar modal countdown label");
-      ha_calendar_modal_set_status("Not enough memory");
-      return;
-    }
-    lv_label_set_text(cd_lbl, cd);
-    lv_obj_set_style_text_color(cd_lbl, lv_color_hex(title_col), LV_PART_MAIN);
-    if (tiny_f) lv_obj_set_style_text_font(cd_lbl, tiny_f, LV_PART_MAIN);
-    lv_obj_set_style_margin_right(cd_lbl, 5, LV_PART_MAIN);  // nudge countdown left
-
-    // Divider (best-effort; a missing divider is cosmetic, not worth aborting).
-    if (i + 1 < ui.event_count) {
-      lv_obj_t *div = lv_obj_create(ui.list);
-      if (div) {
-        lv_obj_set_size(div, lv_pct(90), 1);
-        lv_obj_set_style_bg_color(div, lv_color_hex(theme_display_color(current_theme().border)), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(div, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(div, 0, LV_PART_MAIN);
-        lv_obj_set_style_shadow_width(div, 0, LV_PART_MAIN);
-      }
-    }
-  }
-
-  if (ui.event_count == 0) ha_calendar_modal_set_status("No more events today");
-}
-
-inline void ha_calendar_render_column(HaCalendarCardCtx *ctx, lv_coord_t content_w) {
-  HaCalendarModalUi &ui = ha_calendar_modal_ui();
-  if (!ui.list) return;
-  lv_obj_clean(ui.list);
-  ui.status_lbl = nullptr;
-  time_t now = std::time(nullptr);
-
-  for (int i = 0; i < ui.event_count; i++) {
-    HaCalendarEventRow &ev = ui.events[i];
-    bool is_active = ev.start_epoch <= now && ev.end_epoch > now;
-    bool is_urgent = !is_active && ev.start_epoch > now &&
-                     (ev.start_epoch - now) <= ctx->urgent_secs;
-
-    uint32_t accent = (is_active || is_urgent) ? ctx->accent_color : theme_display_color(current_theme().border);
-    uint32_t title_col = (is_active || is_urgent) ? ctx->accent_color : theme_display_color(current_theme().text_primary);
-    uint32_t time_col  = is_active ? ctx->accent_color : theme_display_color(current_theme().text_muted);
-
-    lv_obj_t *row = lv_obj_create(ui.list);
-    if (!row) {
-      ESP_LOGW("ha_calendar", "Unable to create calendar modal row");
-      ha_calendar_modal_set_status("Not enough memory");
-      return;
-    }
-    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_radius(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_shadow_width(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_hor(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_ver(row, 6, LV_PART_MAIN);
-    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_layout(row, LV_LAYOUT_FLEX);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-    if (is_active) {
-      lv_obj_set_style_bg_opa(row, LV_OPA_20, LV_PART_MAIN);
-      lv_obj_set_style_bg_color(row, lv_color_hex(ctx->accent_color), LV_PART_MAIN);
-    } else {
-      lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
-    }
-
-    // Time column (start + end stacked)
-    lv_obj_t *tcol = lv_obj_create(row);
-    if (!tcol) {
-      ESP_LOGW("ha_calendar", "Unable to create calendar modal time column");
-      ha_calendar_modal_set_status("Not enough memory");
-      return;
-    }
-    lv_obj_set_size(tcol, 48, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(tcol, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(tcol, 0, LV_PART_MAIN);
-    lv_obj_set_style_shadow_width(tcol, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(tcol, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(tcol, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_layout(tcol, LV_LAYOUT_FLEX);
-    lv_obj_set_flex_flow(tcol, LV_FLEX_FLOW_COLUMN);
-
-    const lv_font_t *small_f = ctx->small_font ? ctx->small_font : ctx->label_font;
-    const lv_font_t *tiny_f = ctx->tiny_font ? ctx->tiny_font : small_f;
-    // Start time: prominent (white, or accent when active). End time: smaller, muted.
-    lv_obj_t *sl = lv_label_create(tcol);
-    if (!sl) {
-      ESP_LOGW("ha_calendar", "Unable to create calendar modal start-time label");
-      ha_calendar_modal_set_status("Not enough memory");
-      return;
-    }
-    lv_label_set_text(sl, ev.start_display);
-    lv_obj_set_style_text_color(sl, lv_color_hex(is_active ? ctx->accent_color : theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
-    if (small_f) lv_obj_set_style_text_font(sl, small_f, LV_PART_MAIN);
-
-    lv_obj_t *el = lv_label_create(tcol);
-    if (!el) {
-      ESP_LOGW("ha_calendar", "Unable to create calendar modal end-time label");
-      ha_calendar_modal_set_status("Not enough memory");
-      return;
-    }
-    lv_label_set_text(el, ev.end_display);
-    lv_obj_set_style_text_color(el, lv_color_hex(theme_display_color(current_theme().text_muted)), LV_PART_MAIN);
-    if (tiny_f) lv_obj_set_style_text_font(el, tiny_f, LV_PART_MAIN);
-
-    // Accent bar — spans the full height of the two text lines.
-    lv_coord_t bar_h = 0;
-    if (small_f && small_f->line_height > 0) bar_h += small_f->line_height;
-    if (tiny_f && tiny_f->line_height > 0) bar_h += tiny_f->line_height;
-    if (bar_h <= 0) bar_h = 34;
-    // Accent bar is decorative; a missing one is cosmetic, not worth aborting.
-    lv_obj_t *bar = lv_obj_create(row);
-    if (bar) {
-      lv_obj_set_size(bar, 3, bar_h);
-      lv_obj_set_style_bg_color(bar, lv_color_hex(accent), LV_PART_MAIN);
-      lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
-      lv_obj_set_style_border_width(bar, 0, LV_PART_MAIN);
-      lv_obj_set_style_shadow_width(bar, 0, LV_PART_MAIN);
-      lv_obj_set_style_margin_hor(bar, 6, LV_PART_MAIN);
-    }
-
-    // Info column: title + countdown
-    lv_obj_t *info = lv_obj_create(row);
-    if (!info) {
-      ESP_LOGW("ha_calendar", "Unable to create calendar modal info column");
-      ha_calendar_modal_set_status("Not enough memory");
-      return;
-    }
-    lv_obj_set_flex_grow(info, 1);
-    lv_obj_set_height(info, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(info, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(info, 0, LV_PART_MAIN);
-    lv_obj_set_style_shadow_width(info, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(info, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(info, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_layout(info, LV_LAYOUT_FLEX);
-    lv_obj_set_flex_flow(info, LV_FLEX_FLOW_COLUMN);
-
-    lv_obj_t *title_lbl = lv_label_create(info);
-    if (!title_lbl) {
-      ESP_LOGW("ha_calendar", "Unable to create calendar modal title");
-      ha_calendar_modal_set_status("Not enough memory");
-      return;
-    }
-    lv_label_set_text(title_lbl, ev.title[0] ? ev.title : espcontrol_i18n("(untitled)"));
-    lv_label_set_long_mode(title_lbl, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(title_lbl, lv_pct(100));
-    lv_obj_set_style_text_color(title_lbl, lv_color_hex(title_col), LV_PART_MAIN);
-    if (small_f) lv_obj_set_style_text_font(title_lbl, small_f, LV_PART_MAIN);
-    apply_width_compensation(title_lbl, ctx->width_compensation_percent);
-
-    char cd[24] = {};
-    if (is_active) {
-      std::strncpy(cd, espcontrol_i18n("Now"), sizeof(cd) - 1);
-    } else if (ev.start_epoch > now) {
-      int64_t secs = static_cast<int64_t>(ev.start_epoch - now);
-      char cdbuf[20] = {};
-      ha_calendar_countdown_text(secs, cdbuf, sizeof(cdbuf));
-      std::snprintf(cd, sizeof(cd), "%s %s", espcontrol_i18n("In"), cdbuf);
-    }
-    lv_obj_t *cd_lbl = lv_label_create(info);
-    if (!cd_lbl) {
-      ESP_LOGW("ha_calendar", "Unable to create calendar modal countdown label");
-      ha_calendar_modal_set_status("Not enough memory");
-      return;
-    }
-    lv_label_set_text(cd_lbl, cd);
-    lv_obj_set_style_text_color(cd_lbl, lv_color_hex(title_col), LV_PART_MAIN);
-    if (tiny_f) lv_obj_set_style_text_font(cd_lbl, tiny_f, LV_PART_MAIN);
-
-    // Divider (best-effort; a missing divider is cosmetic, not worth aborting).
-    if (i + 1 < ui.event_count) {
-      lv_obj_t *div = lv_obj_create(ui.list);
-      if (div) {
-        lv_obj_set_size(div, lv_pct(90), 1);
-        lv_obj_set_style_bg_color(div, lv_color_hex(theme_display_color(current_theme().border)), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(div, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(div, 0, LV_PART_MAIN);
-        lv_obj_set_style_shadow_width(div, 0, LV_PART_MAIN);
-      }
-    }
-  }
-
-  if (ui.event_count == 0) ha_calendar_modal_set_status("No more events today");
-}
-
 inline void ha_calendar_render_modal(HaCalendarCardCtx *ctx) {
   HaCalendarModalUi &ui = ha_calendar_modal_ui();
-  if (!ha_calendar_ctx_valid(ctx) || ui.active != ctx || !ui.list) return;
-
-  ha_calendar_sort_events();
-
-  ControlModalLayout layout = control_modal_calc_layout(ctx->width_compensation_percent);
-  lv_coord_t content_w = lv_obj_get_width(ui.list);
-  if (content_w <= 0) content_w = layout.panel_w - layout.inset * 2;
-
-  if (ctx->modal_layout == "column") {
-    ha_calendar_render_column(ctx, content_w);
-  } else {
-    ha_calendar_render_compact(ctx, content_w);
-  }
+  if (!ha_calendar_ctx_valid(ctx) || ui.active != ctx || !ui.view.list) return;
+  espcontrol::ha_calendar::sort_events(ui.events, static_cast<size_t>(ui.event_count));
+  ha_calendar_modal_render_rows(ui.view, ui.style, ui.events, ui.event_count, std::time(nullptr),
+                                ha_calendar_use_12h_flag());
 }
 
 // ── Modal: service call ──────────────────────────────────────────────────────
@@ -1286,7 +933,7 @@ inline void ha_calendar_card_fetch(HaCalendarCardCtx *ctx) {
 // (events are cached; this only recomputes against the current clock).
 inline void ha_calendar_modal_refresh_cb(lv_timer_t *) {
   HaCalendarModalUi &ui = ha_calendar_modal_ui();
-  if (ui.active && ui.list && ha_calendar_ctx_valid(ui.active) && ui.event_count > 0) {
+  if (ui.active && ui.view.list && ha_calendar_ctx_valid(ui.active) && ui.event_count > 0) {
     ha_calendar_render_modal(ui.active);
   }
 }
@@ -1295,62 +942,32 @@ inline void ha_calendar_open_modal(HaCalendarCardCtx *ctx) {
   if (!ha_calendar_ctx_valid(ctx) || ctx->entities.empty()) return;
   if (!ha_calendar_modal_heap_available("calendar modal open")) return;
 
-  ControlModalShell shell = control_modal_open_shell(
-    ControlModalKind::HA_CALENDAR, ctx->btn, ctx->width_compensation_percent,
-    ctx->chrome_icon_font ? ctx->chrome_icon_font : ctx->icon_font,
-    ha_calendar_modal_hide);
-  if (!shell.overlay || !shell.panel) return;
+  HaCalendarModalStyle style;
+  style.label_font = ctx->label_font;
+  style.small_font = ctx->small_font;
+  style.tiny_font = ctx->tiny_font;
+  style.icon_font = ctx->icon_font;
+  style.chrome_icon_font = ctx->chrome_icon_font;
+  style.accent_color = ctx->accent_color;
+  style.width_compensation_percent = ctx->width_compensation_percent;
+  style.urgent_secs = ctx->urgent_secs;
+  style.column = ctx->modal_layout == "column";
+  const std::string title_text = ha_calendar_modal_title(ha_calendar_card_label(ctx), ctx->entities.size());
 
   HaCalendarModalUi &ui = ha_calendar_modal_ui();
+  // Opening the shell closes any active panel (including this one, which
+  // resets ui), so the shared view is written into ui only by the opener.
+  const bool opened = ha_calendar_modal_open_view(ui.view, style, ctx->btn, title_text, ha_calendar_modal_hide);
+  if (!ui.view.overlay) return;
+  ui.style = style;
   ui.active = ctx;
-  ui.overlay = shell.overlay;
-  ui.panel = shell.panel;
-  ui.close_btn = shell.close_btn;
   ui.event_count = 0;
   ui.waiting_for_ha = false;
   std::memset(ui.events, 0, sizeof(ui.events));
-
-  ControlModalLayout &layout = shell.layout;
-  lv_coord_t content_w = shell.content_w;
-  lv_coord_t gap = control_modal_scaled_px(18, layout.short_side);
-  if (gap < 10) gap = 10;
-  lv_coord_t title_y = layout.inset + layout.back_size / 2;
-  lv_coord_t list_y = layout.inset + layout.back_size + gap;
-  lv_coord_t list_h = layout.panel_h - list_y - layout.inset;
-  if (list_h < 60) list_h = 60;
-  lv_coord_t list_pad = control_modal_scaled_px(4, layout.short_side);
-  if (list_pad < 2) list_pad = 2;
-  lv_coord_t list_w = content_w - list_pad * 2;
-  if (list_w < 80) { list_w = content_w; list_pad = 0; }
-
-  std::string today = espcontrol_i18n("Today");
-  std::string title_text = (ctx->entities.size() == 1)
-    ? ha_calendar_card_label(ctx) + " \xc2\xb7 " + today
-    : today;
-  ui.title_lbl = control_modal_create_title(
-    ui.panel, title_text, content_w - layout.back_size - gap,
-    ctx->label_font, ctx->width_compensation_percent);
-  lv_obj_set_style_text_color(ui.title_lbl, lv_color_hex(theme_display_color(current_theme().text_primary)), LV_PART_MAIN);
-  lv_obj_update_layout(ui.title_lbl);
-  lv_obj_align(ui.title_lbl, LV_ALIGN_TOP_RIGHT, 0,
-    title_y - lv_obj_get_height(ui.title_lbl) / 2);
-
-  lv_coord_t row_gap = control_modal_scaled_px(6, layout.short_side);
-  if (row_gap < 4) row_gap = 4;
-  ui.list = control_modal_create_scroll_list(ui.panel, list_w, list_h, row_gap);
-  if (!ui.list) {
-    ESP_LOGW("ha_calendar", "Unable to create calendar modal list");
+  if (!opened) {
     ha_calendar_modal_hide();
     return;
   }
-  // Right gutter so the scrollbar sits beside the rows instead of over the
-  // right-most content (countdowns).
-  lv_coord_t sb_gutter = control_modal_scaled_px(10, layout.short_side);
-  if (sb_gutter < 6) sb_gutter = 6;
-  lv_obj_set_style_pad_right(ui.list, sb_gutter, LV_PART_MAIN);
-  lv_obj_align(ui.list, LV_ALIGN_TOP_LEFT, layout.inset + list_pad, list_y);
-
-  lv_obj_move_foreground(ui.overlay);
 
   // Keep the countdowns ticking while the modal stays open.
   ui.refresh_timer = lv_timer_create(ha_calendar_modal_refresh_cb, 30000, nullptr);
