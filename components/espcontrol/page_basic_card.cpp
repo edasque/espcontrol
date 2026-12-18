@@ -501,6 +501,21 @@ bool prepare_basic_card(const PageStore& store, CardId id, BasicCardDefinition& 
     // Shown only for the Free (current mode) and Done for the day (next mode) faces.
     out.icon = out.icon_on = out.ha_calendar.current ? "Calendar Check" : "Sofa";
     out.default_label = "Calendar";
+  } else if (type == "solar") {
+    // Sensors live in the options string; the main entity stays empty.
+    const auto raw_options = store.field(*card, CardField::OPTIONS);
+    out.kind = BasicCardKind::SOLAR;
+    const double max_power = solar::max_power_kw(raw_options);
+    const auto centi_kw = static_cast<uint16_t>(max_power >= 655.35 ? 65535 : max_power * 100.0 + 0.5);
+    out.solar = {{static_cast<uint8_t>(centi_kw & 0xFF), static_cast<uint8_t>(centi_kw >> 8)},
+                 solar::mode(raw_options), solar::invert_production(raw_options)};
+    out.text_input = raw_options;
+    out.sensor = {};
+    out.unit = {};
+    // The legacy face always draws the Solar Power glyph, whatever the icon field says.
+    out.icon = out.icon_on = "Solar Power";
+    out.default_label = "Solar";
+    out.supporting_information = BasicSupportingInformation::OFF;
   } else if (type == "vacuum" || type == "lawn_mower") {
     const bool mower = type == "lawn_mower";
     out.kind = BasicCardKind::CLEANING;
@@ -658,12 +673,7 @@ bool prepare_basic_card(const PageStore& store, CardId id, BasicCardDefinition& 
       out.active_color=true;
     } else if(!out.sensor.empty())out.folder_mode=precision=="text"?BasicFolderMode::TEXT:BasicFolderMode::NUMBER;
   } else {
-    // Fork card types whose native renderer port is not finished yet render as
-    // the inert placeholder below instead of failing the whole scene.
-    const bool pending_native_port = type == "solar";
-    if (!pending_native_port &&
-        card_runtime::card_type_id(std::string(type)) != card_runtime::CardTypeId::UNKNOWN)
-      return false;
+    if (card_runtime::card_type_id(std::string(type)) != card_runtime::CardTypeId::UNKNOWN) return false;
     // Keep forward-compatible records in the PageStore while rendering an
     // inert placeholder. The original card can run on firmware that knows it.
     out = {};
@@ -909,6 +919,50 @@ const char *basic_card_default_label(const BasicCardDefinition &card,PageCardTra
   const auto *translated=card.default_label&&translate?translate(card.default_label):nullptr;
   return translated?translated:card.default_label;
 }
+void read_basic_solar_fields(const BasicCardDefinition& card, ConfigurationHandle handle,
+                             PageEntityStateRuntime& state, solar::Fields& out) {
+  for (auto& field : out) field = {};
+  if (card.kind != BasicCardKind::SOLAR) return;
+  solar::EntityBuffer entity;
+  for (size_t i = 0; i < solar::FIELD_COUNT; ++i) {
+    auto& field = out[i];
+    if (!solar::field_entity(card.solar_options(), static_cast<solar::Field>(i), entity)) continue;
+    field.configured = true;
+    const auto primary = find(state, handle, entity.view());
+    // The legacy card also treats an empty state as unavailable.
+    field.available = available(primary) && !trim(primary.value).empty();
+    if (field.available) field.value = primary.value;
+    const auto unit = find(state, handle, entity.view(), "unit_of_measurement");
+    if (unit.status == PageEntityStatus::AVAILABLE) field.unit = unit.value;
+  }
+}
+BasicCardState read_basic_solar(const BasicCardDefinition& card, ConfigurationHandle handle,
+                                PageEntityStateRuntime& state, PageCardTranslate translate) {
+  BasicCardState result;
+  if (card.kind != BasicCardKind::SOLAR) return result;
+  solar::Fields fields;
+  read_basic_solar_fields(card, handle, state, fields);
+  const auto mode = card.solar.mode;
+  // Live keeps smart precision; Today uses the kW/kWh rule like the modal.
+  const auto hero = solar::compute_hero(fields, mode, card.solar.invert, mode == solar::Mode::TODAY);
+  const auto caption = [&](const char* key) -> std::string_view {
+    const char* translated = translate ? translate(key) : nullptr;
+    return translated ? translated : key;
+  };
+  result.numeric = true;
+  result.solar.has = hero.has;
+  result.solar.negative = hero.has && hero.sign < 0;
+  if (hero.has) {
+    solar::copy_text(result.number, sizeof(result.number), hero.text);
+    solar::copy_text(result.solar.unit, sizeof(result.solar.unit), hero.unit);
+    result.label = caption(hero.label);
+  } else {
+    std::snprintf(result.number, sizeof(result.number), "--");
+    result.label = caption(solar::placeholder_label(mode));
+  }
+  solar::battery_corner(fields[solar::BATTERY], result.solar.corner, sizeof(result.solar.corner));
+  return result;
+}
 BasicCardState read_basic_ha_calendar(const BasicCardDefinition& card, ConfigurationHandle handle,
                                       PageEntityStateRuntime& state, PageCardTranslate translate,
                                       PageHaCalendarRuntime* runtime) {
@@ -1088,6 +1142,7 @@ static BasicCardState read_basic_card_base(
   }
   if (card.kind == BasicCardKind::HA_CALENDAR)
     return read_basic_ha_calendar(card, handle, state, translate, ha_calendar_owner);
+  if (card.kind == BasicCardKind::SOLAR) return read_basic_solar(card, handle, state, translate);
   if (card.kind == BasicCardKind::CALENDAR) {
     const auto text = format_calendar_card(calendar ? calendar->read(handle) : PageCalendarState{},
                                            card.calendar_time, translate);

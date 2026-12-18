@@ -34,6 +34,7 @@
 #include "page_media_group.h"
 #include "page_media_label.h"
 #include "page_qr_tile_view.h"
+#include "page_solar_card_draw.h"
 #include "weather_condition_maps_generated.h"
 #include "wind_direction.h"
 
@@ -116,6 +117,8 @@ struct PageBasicActions {
   void (*slider_toggle)(void*, PageBindingToken, uint32_t pressed_connection){nullptr};
   // Optional Calendar card tap (events list). Null leaves the card inert.
   void (*ha_calendar)(void*, PageBindingToken){nullptr};
+  // Optional Solar card tap (breakdown panel). Null leaves the card inert.
+  void (*solar)(void*, PageBindingToken){nullptr};
 };
 inline const lv_style_transition_dsc_t *page_basic_push_transition() {
   static const lv_style_prop_t properties[]={LV_STYLE_BG_COLOR,LV_STYLE_PROP_INV};
@@ -556,6 +559,15 @@ class PageBasicLvglPort final:public PageRendererPort {
           label_capacity = std::max(label_capacity, ha_calendar::TITLE_MAX_LEN + 1);
           unit_capacity = std::max(unit_capacity, sizeof(BasicHaCalendarFace::unit));
           for (const auto* key : {"Calendar", "Free", "Done for the day"}) {
+            const auto* caption = theme_.translate ? theme_.translate(key) : nullptr;
+            label_capacity = std::max(label_capacity, std::strlen(caption ? caption : key) + 1);
+          }
+        }
+        if (view.kind == BasicCardKind::SOLAR) {
+          // Flow needs the draw surface; without it the card falls back to
+          // the Live face, so a missing surface never fails here.
+          unit_capacity = std::max(unit_capacity, sizeof(BasicSolarFace::unit));
+          for (const auto* key : {"Live", "Today", "Solar", "Solar Today"}) {
             const auto* caption = theme_.translate ? theme_.translate(key) : nullptr;
             label_capacity = std::max(label_capacity, std::strlen(caption ? caption : key) + 1);
           }
@@ -1096,6 +1108,7 @@ class PageBasicLvglPort final:public PageRendererPort {
           s.definition->definition.kind == BasicCardKind::IMAGE ||
           s.definition->definition.kind == BasicCardKind::WIFI_QR ||
           (s.definition->definition.kind == BasicCardKind::HA_CALENDAR && actions_.ha_calendar) ||
+          (s.definition->definition.kind == BasicCardKind::SOLAR && actions_.solar) ||
           (s.definition->definition.kind == BasicCardKind::CLEANING &&
            s.definition->definition.cleaning.mode != cleaning::Mode::STATUS) ||
           s.definition->definition.opens_subpage() ||
@@ -1223,6 +1236,7 @@ class PageBasicLvglPort final:public PageRendererPort {
       number = definition.kind == BasicCardKind::CLOCK || definition.kind == BasicCardKind::CALENDAR ||
                definition.kind == BasicCardKind::TIMER ||
                (definition.kind == BasicCardKind::HA_CALENDAR && value.numeric) ||
+               (definition.kind == BasicCardKind::SOLAR && !solar_flow(s)) ||
                (definition.kind == BasicCardKind::CLIMATE &&
                 definition.climate.number != ClimateCardNumber::ICON) ||
                definition.kind == BasicCardKind::LOCAL_NUMBER ||
@@ -1314,7 +1328,9 @@ class PageBasicLvglPort final:public PageRendererPort {
          static_cast<lv_style_selector_t>(LV_PART_MAIN)|static_cast<lv_style_selector_t>(LV_STATE_CHECKED)})
       lv_obj_set_style_transition(w.button,definition.push_feedback?page_basic_push_transition():page_basic_no_transition(),selector);
     write(w.unit, s.unit, active_.unit_capacity,
-          definition.kind == BasicCardKind::HA_CALENDAR ? std::string_view(value.ha_calendar.unit) : value.unit);
+          definition.kind == BasicCardKind::HA_CALENDAR ? std::string_view(value.ha_calendar.unit)
+          : definition.kind == BasicCardKind::SOLAR     ? std::string_view(value.solar.unit)
+                                                        : value.unit);
     if(now_playing){const char* empty="";if(lv_label_get_text(w.value)!=empty)lv_label_set_text_static(w.value,empty);}
     else {
       if (percent_value && slider_value) write_percent_sublabel(s, value.percent_slider);
@@ -1446,7 +1462,7 @@ class PageBasicLvglPort final:public PageRendererPort {
            definition.kind == BasicCardKind::ICON ||
            definition.kind == BasicCardKind::TEXT || definition.kind == BasicCardKind::DURATION ||
            definition.kind == BasicCardKind::CLOCK || definition.kind == BasicCardKind::CALENDAR ||
-           definition.kind == BasicCardKind::HA_CALENDAR ||
+           definition.kind == BasicCardKind::HA_CALENDAR || definition.kind == BasicCardKind::SOLAR ||
            definition.kind == BasicCardKind::STATUS || definition.kind == BasicCardKind::WEATHER ||
            definition.kind == BasicCardKind::FORECAST || definition.kind == BasicCardKind::FLIGHTS ||
            definition.kind == BasicCardKind::IMAGE)
@@ -1524,6 +1540,14 @@ class PageBasicLvglPort final:public PageRendererPort {
       s.background = background;
       s.foreground = paint_foreground;
     }
+    if (definition.kind == BasicCardKind::SOLAR && value.solar.has) {
+      // Green surplus / red import, as the legacy face. Force the next paint
+      // of this shell (any card) to restore the shared label colour.
+      lv_obj_set_style_text_color(
+          w.value, lv_color_hex(value.solar.negative ? solar::HERO_NEGATIVE_COLOR : solar::HERO_POSITIVE_COLOR),
+          LV_PART_MAIN);
+      s.painted = false;
+    }
     // Only the Calendar card dims the whole tile (no calendar available).
     const lv_opa_t opacity = calendar.dim ? LV_OPA_50 : LV_OPA_COVER;
     if (lv_obj_get_style_opa(w.button, LV_PART_MAIN) != opacity) lv_obj_set_style_opa(w.button, opacity, LV_PART_MAIN);
@@ -1563,6 +1587,8 @@ class PageBasicLvglPort final:public PageRendererPort {
     }
     if (now_playing) media_layout_dirty_[index] = true;
     if(definition.kind==BasicCardKind::FORECAST)update_forecast(s);
+    else if (definition.kind == BasicCardKind::SOLAR)
+      update_solar(s);
     else if (definition.kind == BasicCardKind::IMAGE)
       update_image(s, value);
     else if (inline_qr)
@@ -1633,7 +1659,7 @@ class PageBasicLvglPort final:public PageRendererPort {
     // so a second poll cannot consume a change or lose a simultaneous report.
     using Kind = BasicCardKind;
     const auto bit = [](Kind kind) { return uint64_t{1} << static_cast<unsigned>(kind); };
-    static_assert(static_cast<unsigned>(Kind::HA_CALENDAR) < 64);
+    static_assert(static_cast<unsigned>(Kind::SOLAR) < 64);
     uint64_t kinds = 0;
     const auto observe = [&](auto* owner, uint64_t& seen, Kind kind) {
       if (!owner) return;
@@ -3084,6 +3110,41 @@ class PageBasicLvglPort final:public PageRendererPort {
       lv_obj_invalidate(w.forecast);
     }
   }
+  // Solar: Flow draws its diagram, Live/Today their glyph and battery corner,
+  // on the borrowed draw surface. Without one, Flow falls back to Live.
+  bool solar_flow(const Shell& shell) const {
+    return shell.definition && shell.definition->definition.kind == BasicCardKind::SOLAR &&
+           shell.definition->definition.solar.mode == solar::Mode::FLOW && widgets_[shell.index].forecast;
+  }
+  void update_solar(Shell& shell) {
+    const auto& w = widgets_[shell.index];
+    if (!w.forecast) return;
+    if (solar_flow(shell))
+      for (auto* object : {w.icon, w.label, w.sensor_container})
+        espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(object, true);
+    espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(w.forecast, false);
+    lv_obj_invalidate(w.forecast);
+  }
+  void solar_event(Shell& shell, lv_event_t* event) {
+    if (lv_event_get_code(event) != LV_EVENT_DRAW_MAIN || !shell.definition) return;
+    const auto& w = widgets_[shell.index];
+    const auto& definition = shell.definition->definition;
+    solar::Fields fields;
+    read_basic_solar_fields(definition, {shell.token.configuration, shell.token.card}, state_, fields);
+    PageSolarDrawStyle style;
+    style.text_font = theme_.label_font ? theme_.label_font : lv_obj_get_style_text_font(w.label, LV_PART_MAIN);
+    style.small_font = theme_.forecast_small_font ? theme_.forecast_small_font : style.text_font;
+    style.icon_font = theme_.icon_font ? theme_.icon_font : lv_obj_get_style_text_font(w.icon, LV_PART_MAIN);
+    style.foreground = shell.foreground;
+    style.accent = definition.custom_on ? correct_display_color(definition.on_color, theme_.red_percent,
+                                                                theme_.green_percent, theme_.blue_percent)
+                                        : theme_.active;
+    lv_area_t area;
+    lv_obj_get_coords(w.forecast, &area);
+    page_solar_draw(lv_event_get_layer(event), area, lv_obj_get_width(w.button), lv_obj_get_height(w.button),
+                    fields, definition.solar.mode, definition.solar.invert, definition.solar.max_power_kw(),
+                    solar_flow(shell), shell.definition->off, style);
+  }
   static void forecast_event(lv_event_t* event) {
     auto* shell = static_cast<Shell*>(lv_event_get_user_data(event));
     auto* port = shell->port;
@@ -3099,6 +3160,10 @@ class PageBasicLvglPort final:public PageRendererPort {
     }
     if (shell->definition && shell->definition->definition.kind == BasicCardKind::MEDIA_COVER_ART) {
       port->cover_event(*shell, event);
+      return;
+    }
+    if (shell->definition && shell->definition->definition.kind == BasicCardKind::SOLAR) {
+      port->solar_event(*shell, event);
       return;
     }
     if (lv_event_get_code(event) != LV_EVENT_DRAW_MAIN || !shell->frame) return;
@@ -3320,6 +3385,10 @@ class PageBasicLvglPort final:public PageRendererPort {
     }
     if (definition.kind == BasicCardKind::HA_CALENDAR) {
       if (port->actions_.ha_calendar) port->actions_.ha_calendar(port->actions_.owner, origin);
+      return;
+    }
+    if (definition.kind == BasicCardKind::SOLAR) {
+      if (port->actions_.solar) port->actions_.solar(port->actions_.owner, origin);
       return;
     }
     if (definition.kind == BasicCardKind::WIFI_QR) {

@@ -23,6 +23,7 @@
 #include "page_percent_slider_runtime.h"
 #include "page_renderer_runtime.h"
 #include "page_timer_runtime.h"
+#include "solar_logic.h"
 #include "weather_card_view.h"
 
 namespace espcontrol::pages {
@@ -70,7 +71,8 @@ enum class BasicCardKind : uint8_t {
   IMAGE,
   WIFI_QR,
   SCREEN_LOCK,
-  HA_CALENDAR
+  HA_CALENDAR,
+  SOLAR
 };
 enum class BasicActionDisplay:uint8_t { NONE, ICON, TEXT, NUMBER };
 enum class BasicFolderMode : uint8_t { NONE, ENTITY, CLIMATE, MOWER, TIMER, CHILDREN, NUMBER, TEXT, STATUS, ALARM, POSITION, PREVIEW };
@@ -83,6 +85,15 @@ struct BasicWeatherOptions {
 struct BasicHaCalendarOptions {
   bool current, column;
   uint8_t urgent_minutes;
+};
+// Byte-aligned so the definition union keeps its size.
+struct BasicSolarOptions {
+  // Rated max output in 0.01 kW steps (little endian, capped at 655.35 kW).
+  // 0 = unset: the Flow Solar ring stays full.
+  uint8_t max_power_centi_kw[2];
+  solar::Mode mode;
+  bool invert;
+  float max_power_kw() const { return (max_power_centi_kw[0] | (max_power_centi_kw[1] << 8)) / 100.0f; }
 };
 struct BasicAccessOptions {
   BasicAccessKind kind;
@@ -112,6 +123,7 @@ struct BasicCardDefinition {
     bool show_status;
     bool screensaver_on_lock;
     BasicHaCalendarOptions ha_calendar;
+    BasicSolarOptions solar;
   };
   BasicActionDisplay action_display{BasicActionDisplay::NONE};
   std::string_view entity,sensor,label,unit,icon,icon_on;
@@ -129,6 +141,8 @@ struct BasicCardDefinition {
     return time_unit;
   }
   std::string_view media_shortcut_caption() const { return time_unit; }
+  // Solar cards keep their six sensor ids in the borrowed options string.
+  std::string_view solar_options() const { return text_input; }
   bool text_overlay{false}, hide_sublabel{false};
   BasicSupportingInformation supporting_information{BasicSupportingInformation::OFF};
   bool default_label_is_key{false};
@@ -184,6 +198,13 @@ struct BasicHaCalendarFace {
   bool dim{false};
   char unit[32]{};
 };
+// Solar face extras. The unit and battery corner are copied so the state
+// never views itself after being returned by value.
+struct BasicSolarFace {
+  bool has{false}, negative{false};
+  char unit[solar::UNIT_MAX_LEN + 1]{};
+  char corner[solar::VALUE_MAX_LEN + solar::UNIT_MAX_LEN + 1]{};
+};
 struct BasicCardState {
   bool on{false}, numeric{false}, formatted_label{false}, climate_icon_on{false}, cover_icon_open{false};
   std::string_view label,unit,media_title,media_artist,sublabel;
@@ -199,6 +220,7 @@ struct BasicCardState {
   PageCleaningSnapshot cleaning;
   PageAlarmCardSnapshot alarm;
   BasicHaCalendarFace ha_calendar;
+  BasicSolarFace solar;
   std::optional<uint32_t> sensor_color;
   bool clock_city_label{false};
   uint8_t fill_percent{0},weather_condition{0};
@@ -246,6 +268,12 @@ BasicCardState read_basic_card(
     PageCalendarRuntime* calendar = nullptr, PageTimezoneRuntime* timezone = nullptr,
     PageAlarmStateRuntime* alarm = nullptr, bool screen_locked = false,
     PageHaCalendarRuntime* ha_calendar = nullptr);
+// Solar card fields read from this card's declared entity edges.
+void read_basic_solar_fields(const BasicCardDefinition&, ConfigurationHandle, PageEntityStateRuntime&,
+                             solar::Fields& out);
+// Solar card face (Live/Today hero, label and battery corner) from the entity cache.
+BasicCardState read_basic_solar(const BasicCardDefinition&, ConfigurationHandle, PageEntityStateRuntime&,
+                                PageCardTranslate translate = nullptr);
 // Calendar card face from the entity cache and the calendar runtime's poll.
 BasicCardState read_basic_ha_calendar(const BasicCardDefinition&, ConfigurationHandle, PageEntityStateRuntime&,
                                       PageCardTranslate translate = nullptr,
