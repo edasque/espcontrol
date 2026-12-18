@@ -355,6 +355,7 @@ bool PageHaCalendarRuntime::snapshot(ConfigurationHandle card, PageHaCalendarSna
   if (!map) return false;
   const auto& slot = slots_[active_];
   const bool connected = requests_.connected() && requests_.connection_generation() == connection_;
+  output.connected = connected;
   ha_calendar::PollSummary summary;
   bool done = true;
   for (size_t i = 0; i < PER_CARD && map[i] != NO_SOURCE; ++i) {

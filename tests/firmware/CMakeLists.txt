@@ -1872,7 +1872,7 @@ if(ESPCONTROL_LVGL_SOURCE_DIR)
   set(NATIVE_SCENE_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/page_native_scene_test.cpp)
   set(NATIVE_SCENE_STYLE_INPUTS)
   foreach(family light_cover fan_control option_select media_volume media_control weather
-      confirmation alarm expanded_image wifi_qr network_status)
+      ha_calendar confirmation alarm expanded_image wifi_qr network_status)
     list(APPEND NATIVE_SCENE_STYLE_INPUTS ../../components/espcontrol/page_${family}_modal.h)
   endforeach()
   add_custom_command(OUTPUT ${NATIVE_SCENE_SOURCE}
@@ -1948,6 +1948,15 @@ if(ESPCONTROL_LVGL_SOURCE_DIR)
   target_include_directories(page_native_modal_commands_test PRIVATE stubs ../../components/espcontrol)
   target_link_libraries(page_native_modal_commands_test PRIVATE lvgl::lvgl)
   add_test(NAME page_native_modal_commands_test COMMAND page_native_modal_commands_test)
+
+  add_executable(page_ha_calendar_modal_test page_ha_calendar_modal_test.cpp
+    ../../components/espcontrol/page_modal_runtime.cpp ../../components/espcontrol/page_store.cpp
+    ../../components/espcontrol/page_ha_calendar_runtime.cpp)
+  target_compile_features(page_ha_calendar_modal_test PRIVATE cxx_std_17)
+  target_compile_options(page_ha_calendar_modal_test PRIVATE -Wall -Wextra -Werror -fno-rtti -UNDEBUG)
+  target_include_directories(page_ha_calendar_modal_test PRIVATE stubs ../../components/espcontrol)
+  target_link_libraries(page_ha_calendar_modal_test PRIVATE lvgl::lvgl)
+  add_test(NAME page_ha_calendar_modal_test COMMAND page_ha_calendar_modal_test)
   set(FORECAST_REFERENCE ${CMAKE_CURRENT_BINARY_DIR}/forecast_reference.h)
   add_custom_command(OUTPUT ${FORECAST_REFERENCE}
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/generate_forecast_reference.py --output ${FORECAST_REFERENCE}
