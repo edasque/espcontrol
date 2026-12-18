@@ -1987,6 +1987,8 @@ if(ESPCONTROL_LVGL_SOURCE_DIR)
   add_test(NAME page_basic_lvgl_port_test COMMAND page_basic_lvgl_port_test)
   add_test(NAME page_nested_folder_lvgl_test COMMAND ${CMAKE_COMMAND} -E env
     ESPCONTROL_TEST_FAMILY=nested_folders $<TARGET_FILE:page_basic_lvgl_port_test>)
+  add_test(NAME page_ha_calendar_lvgl_test COMMAND ${CMAKE_COMMAND} -E env
+    ESPCONTROL_TEST_FAMILY=ha_calendar $<TARGET_FILE:page_basic_lvgl_port_test>)
   add_executable(page_cover_art_frame_test page_cover_art_frame_test.cpp)
   target_compile_features(page_cover_art_frame_test PRIVATE cxx_std_17)
   target_compile_options(page_cover_art_frame_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
@@ -2360,3 +2362,17 @@ target_compile_features(page_ha_calendar_runtime_test PRIVATE cxx_std_17)
 target_compile_options(page_ha_calendar_runtime_test PRIVATE -Wall -Wextra -Werror -fno-rtti -UNDEBUG)
 target_include_directories(page_ha_calendar_runtime_test PRIVATE stubs ../../components/espcontrol)
 add_test(NAME page_ha_calendar_runtime_test COMMAND page_ha_calendar_runtime_test)
+
+set(CARD_TYPE_COVERAGE_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/card_type_coverage_test.cpp)
+add_custom_command(OUTPUT ${CARD_TYPE_COVERAGE_SOURCE}
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/generate_card_type_coverage_test.py
+    --output ${CARD_TYPE_COVERAGE_SOURCE}
+  DEPENDS generate_card_type_coverage_test.py card_type_coverage_test.cpp.in
+    ../../common/config/card_runtime_baseline_card_normalization_fixtures.json
+    ../../common/config/card_runtime_inventory.json
+  VERBATIM)
+add_executable(card_type_coverage_test ${CARD_TYPE_COVERAGE_SOURCE} ${PAGE_BASIC_CARD_SOURCES})
+target_compile_features(card_type_coverage_test PRIVATE cxx_std_17)
+target_compile_options(card_type_coverage_test PRIVATE -Wall -Wextra -Werror -fno-rtti -UNDEBUG)
+target_include_directories(card_type_coverage_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} stubs ../../components/espcontrol)
+add_test(NAME card_type_coverage_test COMMAND card_type_coverage_test)

@@ -3399,6 +3399,191 @@ void calendar_profile(const DeviceUiLimits& limits) {
   lv_obj_delete(page);
 }
 
+
+struct PortCalendarTransport : PageHaCalendarRequests {
+  bool active{false};
+  void* owner{nullptr};
+  PageHaCalendarToken token;
+  Receive receive{nullptr};
+  uint32_t clock{100};
+  int64_t wall{1800000000};
+  size_t starts{0};
+  bool connected() const override { return true; }
+  uint32_t connection_generation() const override { return 1; }
+  uint32_t now_ms() const override { return clock; }
+  int64_t epoch() const override { return wall; }
+  bool start(void* o, PageHaCalendarToken t, std::string_view, Receive r) override {
+    ++starts; active = true; owner = o; token = t; receive = r; return true;
+  }
+  void cancel(void*, PageHaCalendarToken) override { active = false; }
+  void reply(const std::string& payload) { assert(active); active = false; receive(owner, token, payload, true); }
+};
+std::string port_utc_iso(int64_t epoch) {
+  const time_t value = static_cast<time_t>(epoch);
+  struct tm parts {};
+  gmtime_r(&value, &parts);
+  char text[32];
+  std::snprintf(text, sizeof(text), "%04d-%02d-%02dT%02d:%02d:%02dZ", parts.tm_year + 1900, parts.tm_mon + 1,
+                parts.tm_mday, parts.tm_hour, parts.tm_min, parts.tm_sec);
+  return text;
+}
+uint32_t bg_rgb(lv_obj_t* object) {
+  return lv_color_to_u32(lv_obj_get_style_bg_color(object, LV_PART_MAIN)) & 0xFFFFFF;
+}
+template <size_t Slots>
+void ha_calendar_paint_profile(const DeviceUiLimits& limits, bool current) {
+  constexpr int64_t T = 1800000000;
+  Fixture fixture(limits, std::string("calendar.work;;;;;;ha_calendar;;") +
+                              (current ? "display_mode=current,urgent_minutes=10" : "urgent_minutes=10"));
+  Arena arena;
+  Subscriptions subscriptions;
+  PageCardDependencies dependencies;
+  PageEntityStateRuntime state(dependencies, arena, subscriptions, {128, 128, 8192});
+  PortCalendarTransport transport;
+  PageHaCalendarGraphStates states(state);
+  PageHaCalendarRuntime calendars(arena, transport, &states);
+  auto* page = lv_obj_create(lv_screen_active());
+  std::array<lv_coord_t, Slots + 1> columns{}, rows{};
+  const auto row_count = (Slots + limits.grid_columns - 1) / limits.grid_columns;
+  for (size_t i = 0; i < limits.grid_columns; ++i) columns[i] = LV_GRID_FR(1);
+  columns[limits.grid_columns] = LV_GRID_TEMPLATE_LAST;
+  for (size_t i = 0; i < row_count; ++i) rows[i] = LV_GRID_FR(1);
+  rows[row_count] = LV_GRID_TEMPLATE_LAST;
+  lv_obj_set_size(page, 480, 480);
+  lv_obj_set_grid_dsc_array(page, columns.data(), rows.data());
+  std::array<PageBasicWidgets, Slots> widgets{};
+  for (auto& w : widgets) {
+    w.button = lv_button_create(page);
+    w.icon = lv_label_create(w.button);
+    w.label = lv_label_create(w.button);
+    w.sensor_container = lv_obj_create(w.button);
+    w.value = lv_label_create(w.sensor_container);
+    w.unit = lv_label_create(w.sensor_container);
+    w.fill = lv_obj_create(w.button);
+  }
+  PageBasicTheme theme;
+  Actions<Slots> actions;
+  {
+    // Without the runtime the card still prepares (entity-state face only).
+    PageBasicLvglPort<Slots> bare(arena, state, widgets, {limits.slot_count, limits.grid_columns}, theme,
+                                  actions.callbacks());
+    assert(bare.initialize() && bare.prepare(fixture.store, Slots));
+    bare.discard_prepared();
+  }
+  {
+    PageBasicLvglPort<Slots> port(arena, state, widgets, {limits.slot_count, limits.grid_columns}, theme,
+                                  actions.callbacks(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                  nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                  nullptr, nullptr, nullptr, &calendars);
+    assert(port.initialize());
+    PageRendererRuntime<Slots> renderer(limits, arena, port);
+    actions.renderer = &renderer;
+    PageRuntimeResourcesGroup<3> resources({&renderer, &calendars, &state});
+    PageStoreRuntime publication(limits, arena, 32768, &resources);
+    assert(publication.prepare(PANEL_CONFIG_DOCUMENT_VERSION, fixture.document.data(), fixture.size));
+    assert(publication.activate_prepared(0, PANEL_CONFIG_DOCUMENT_VERSION, fixture.document.data(),
+                                         fixture.size));
+    renderer.update_visible();
+    lv_obj_update_layout(page);
+    const auto& w = widgets[0];
+    const auto text = [](lv_obj_t* label) { return std::string(lv_label_get_text(label)); };
+    // No state yet: "--", dimmed, not clickable without a tap handler.
+    assert(text(w.value) == "--" && text(w.label) == "Calendar");
+    assert(lv_obj_get_style_opa(w.button, LV_PART_MAIN) == LV_OPA_50);
+    assert(!lv_obj_has_flag(w.button, LV_OBJ_FLAG_CLICKABLE));
+    assert(!lv_obj_has_flag(w.sensor_container, LV_OBJ_FLAG_HIDDEN) && lv_obj_has_flag(w.icon, LV_OBJ_FLAG_HIDDEN));
+    // Nothing scheduled: Free (current) or Done after the first poll (next).
+    subscriptions.send("calendar.work", "", "off");
+    transport.clock += PageHaCalendarRuntime::READY_DELAY_MS;
+    calendars.loop();
+    transport.reply("");
+    renderer.update_visible();
+    assert(lv_obj_get_style_opa(w.button, LV_PART_MAIN) == LV_OPA_COVER);
+    assert(text(w.value) == "--");  // no event known from the entity yet
+    subscriptions.send("calendar.work", "start_time", port_utc_iso(T + 7200).c_str());
+    subscriptions.send("calendar.work", "end_time", port_utc_iso(T + 9000).c_str());
+    subscriptions.send("calendar.work", "message", "Planning");
+    renderer.update_visible();
+    if (current) {
+      assert(text(w.label) == "Free" && !lv_obj_has_flag(w.icon, LV_OBJ_FLAG_HIDDEN) &&
+             lv_obj_has_flag(w.sensor_container, LV_OBJ_FLAG_HIDDEN));
+      assert(bg_rgb(w.button) == theme.sensor_surface);
+    } else {
+      // The poll found nothing more today.
+      assert(text(w.label) == "Done for the day" && !lv_obj_has_flag(w.icon, LV_OBJ_FLAG_HIDDEN));
+    }
+    // A poll reporting the next meeting.
+    calendars.refresh({publication.active().generation(), 0});
+    calendars.loop();
+    transport.reply(std::to_string(T + 7200) + "|" + std::to_string(T + 9000) + "|Planning\n");
+    renderer.update_visible();
+    if (!current) {
+      assert(text(w.value) == "2" && text(w.unit) == "h" && text(w.label) == "Planning");
+      assert(bg_rgb(w.button) == theme.sensor_surface && lv_obj_has_flag(w.fill, LV_OBJ_FLAG_HIDDEN));
+      // Inside the urgent window the tile turns to the accent with contrasting text.
+      transport.wall = T + 7200 - 300;
+      calendars.loop();
+      renderer.update_visible();
+      assert(text(w.value) == "5" && text(w.unit) == "min" && bg_rgb(w.button) == theme.active);
+      assert((lv_color_to_u32(lv_obj_get_style_text_color(w.value, LV_PART_MAIN)) & 0xFFFFFF) ==
+             display_text_color_for_bg(theme.active));
+    }
+    // The meeting starts.
+    transport.wall = T + 7260;
+    subscriptions.send("calendar.work", "", "on");
+    calendars.loop();
+    renderer.update_visible();
+    lv_obj_update_layout(page);
+    if (current) {
+      assert(text(w.label) == "Planning" && text(w.unit) == "Just started" && text(w.value).empty());
+      assert(bg_rgb(w.button) == theme.active);
+      // Elapsed progress is a darkened fill from the left.
+      transport.wall = T + 8100;  // half way
+      calendars.loop();
+      renderer.update_visible();
+      lv_obj_update_layout(page);
+      assert(text(w.unit) == "In progress");
+      assert(!lv_obj_has_flag(w.fill, LV_OBJ_FLAG_HIDDEN));
+      assert(bg_rgb(w.fill) == ha_calendar::darken(theme.active, 62));
+      const auto width = lv_obj_get_width(w.button);
+      assert(std::abs(lv_obj_get_width(w.fill) - width / 2) <= 1);
+      // Near the end the minutes left take over.
+      transport.wall = T + 9000 - 240;
+      calendars.loop();
+      renderer.update_visible();
+      assert(text(w.value) == "4" && text(w.unit) == "min");
+    } else {
+      // The re-poll after the state change no longer lists a future event.
+      assert(transport.active);
+      transport.reply(std::to_string(T + 7200) + "|" + std::to_string(T + 9000) + "|Planning\n");
+      renderer.update_visible();
+      assert(text(w.unit) == "Now" && text(w.label) == "Planning");
+      assert(bg_rgb(w.button) == ha_calendar::darken(theme.active, 62));
+      transport.wall = T + 8100;
+      calendars.loop();
+      renderer.update_visible();
+      assert(text(w.unit) == "Now" && bg_rgb(w.button) == theme.sensor_surface);
+    }
+    // Taps are inert until the events modal lands.
+    click(w.button);
+    assert(actions.commands == 0 && actions.toggles == 0);
+    // Steady state allocates nothing.
+    const auto cpp = cpp_allocations, reserved = arena.allocations;
+    for (int n = 0; n < 100; ++n) {
+      transport.wall += 30;
+      calendars.loop();
+      renderer.update_visible();
+    }
+    assert(cpp_allocations == cpp && arena.allocations == reserved);
+    renderer.retire_active();
+    calendars.retire_active();
+    state.retire_active();
+    std::printf("%s: Calendar card (%s mode) faces, accent/progress paint and steady state\n",
+                limits.device_profile, current ? "current" : "next");
+  }
+  assert(arena.live == 0);
+  lv_obj_delete(page);
+}
 const lv_font_t* calendar_large_font() {
   static lv_font_t font = lv_font_montserrat_14;
   font.line_height = 28;
@@ -7954,6 +8139,15 @@ int main() {
     const char* filter = std::getenv("ESPCONTROL_TEST_DEVICE");
     if (filter && std::strcmp(filter, limits.device_profile) != 0) continue;
     const char* family = std::getenv("ESPCONTROL_TEST_FAMILY");
+    if (!family || std::strcmp(family, "ha_calendar") == 0) {
+      if (limits.slot_count == 9) {
+        setenv("TZ", "UTC0", 1);
+        tzset();
+        ha_calendar_paint_profile<9>(limits, false);
+        ha_calendar_paint_profile<9>(limits, true);
+      }
+      if (family) continue;
+    }
     if (!family || std::strcmp(family, "on_pattern") == 0) {
       switch (limits.slot_count) {
         case 6: on_pattern_profile<6>(limits); break;
