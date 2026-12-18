@@ -12,6 +12,7 @@
 #include "page_cover_toggle_runtime.h"
 #include "page_entity_state_runtime.h"
 #include "page_fan_status_runtime.h"
+#include "page_ha_calendar_runtime.h"
 #include "page_light_temperature_runtime.h"
 #include "page_local_relay_runtime.h"
 #include "page_local_sensor_runtime.h"
@@ -68,7 +69,8 @@ enum class BasicCardKind : uint8_t {
   ALARM,
   IMAGE,
   WIFI_QR,
-  SCREEN_LOCK
+  SCREEN_LOCK,
+  HA_CALENDAR
 };
 enum class BasicActionDisplay:uint8_t { NONE, ICON, TEXT, NUMBER };
 enum class BasicFolderMode : uint8_t { NONE, ENTITY, CLIMATE, MOWER, TIMER, CHILDREN, NUMBER, TEXT, STATUS, ALARM, POSITION, PREVIEW };
@@ -77,6 +79,10 @@ enum class BasicWeatherMode : uint8_t { CURRENT, WIND, RAINFALL, PRESSURE, HUMID
 struct BasicWeatherOptions {
   BasicWeatherMode mode;
   bool provider;
+};
+struct BasicHaCalendarOptions {
+  bool current, column;
+  uint8_t urgent_minutes;
 };
 struct BasicAccessOptions {
   BasicAccessKind kind;
@@ -105,6 +111,7 @@ struct BasicCardDefinition {
     bool qr_tile;
     bool show_status;
     bool screensaver_on_lock;
+    BasicHaCalendarOptions ha_calendar;
   };
   BasicActionDisplay action_display{BasicActionDisplay::NONE};
   std::string_view entity,sensor,label,unit,icon,icon_on;
@@ -169,6 +176,14 @@ struct PageAlarmCardSnapshot {
   AlarmCardGlyph glyph{AlarmCardGlyph::ALARM};
   bool enabled{false}, dynamic_icon{false};
 };
+// Home Assistant calendar face. Words and countdown suffixes are copied into
+// unit so the state never views itself after being returned by value.
+struct BasicHaCalendarFace {
+  ha_calendar::Phase phase{ha_calendar::Phase::NO_DATA};
+  uint8_t progress{0};
+  bool dim{false};
+  char unit[32]{};
+};
 struct BasicCardState {
   bool on{false}, numeric{false}, formatted_label{false}, climate_icon_on{false}, cover_icon_open{false};
   std::string_view label,unit,media_title,media_artist,sublabel;
@@ -183,6 +198,7 @@ struct BasicCardState {
   PageAccessCardSnapshot access;
   PageCleaningSnapshot cleaning;
   PageAlarmCardSnapshot alarm;
+  BasicHaCalendarFace ha_calendar;
   std::optional<uint32_t> sensor_color;
   bool clock_city_label{false};
   uint8_t fill_percent{0},weather_condition{0};
@@ -228,5 +244,10 @@ BasicCardState read_basic_card(
     PageLightTemperatureRuntime* temperature = nullptr, PageTimerRuntime* timer = nullptr,
     PageCoverToggleRuntime* cover_toggle = nullptr, PageAccessStateRuntime* access = nullptr,
     PageCalendarRuntime* calendar = nullptr, PageTimezoneRuntime* timezone = nullptr,
-    PageAlarmStateRuntime* alarm = nullptr, bool screen_locked = false);
+    PageAlarmStateRuntime* alarm = nullptr, bool screen_locked = false,
+    PageHaCalendarRuntime* ha_calendar = nullptr);
+// Calendar card face from the entity cache and the calendar runtime's poll.
+BasicCardState read_basic_ha_calendar(const BasicCardDefinition&, ConfigurationHandle, PageEntityStateRuntime&,
+                                      PageCardTranslate translate = nullptr,
+                                      PageHaCalendarRuntime* runtime = nullptr);
 }  // namespace espcontrol::pages

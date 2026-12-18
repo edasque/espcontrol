@@ -114,6 +114,8 @@ struct PageBasicActions {
   // Optional pooled device route. Admission only; never send from this callback.
   void (*device)(void*, PageBindingToken, uint32_t pressed_connection){nullptr};
   void (*slider_toggle)(void*, PageBindingToken, uint32_t pressed_connection){nullptr};
+  // Optional Calendar card tap (events list). Null leaves the card inert.
+  void (*ha_calendar)(void*, PageBindingToken){nullptr};
 };
 inline const lv_style_transition_dsc_t *page_basic_push_transition() {
   static const lv_style_prop_t properties[]={LV_STYLE_BG_COLOR,LV_STYLE_PROP_INV};
@@ -146,7 +148,7 @@ class PageBasicLvglPort final:public PageRendererPort {
                     PageCoverToggleRuntime* cover_toggle = nullptr, PageAccessStateRuntime* access = nullptr,
                     PageCalendarRuntime* calendar = nullptr, PageTimezoneRuntime* timezone = nullptr,
                     PageAlarmStateRuntime* alarm = nullptr, PageImageTileView* image_tiles = nullptr,
-                    PageQrTileView* qr_tiles = nullptr)
+                    PageQrTileView* qr_tiles = nullptr, PageHaCalendarRuntime* ha_calendar = nullptr)
       : allocator_(allocator),
         state_(state),
         widgets_(widgets),
@@ -169,7 +171,8 @@ class PageBasicLvglPort final:public PageRendererPort {
         timezone_(timezone),
         alarm_(alarm),
         image_tiles_(image_tiles),
-        qr_tiles_(qr_tiles) {
+        qr_tiles_(qr_tiles),
+        ha_calendar_(ha_calendar) {
     for(size_t i=0;i<Slots;++i){shells_[i].port=this;shells_[i].index=i;}
   }
   ~PageBasicLvglPort()override {
@@ -544,6 +547,15 @@ class PageBasicLvglPort final:public PageRendererPort {
           label_capacity = std::max<size_t>(label_capacity, 32);
           for (int month = 1; month <= 12; ++month) {
             const auto* key = calendar_month_key(month);
+            const auto* caption = theme_.translate ? theme_.translate(key) : nullptr;
+            label_capacity = std::max(label_capacity, std::strlen(caption ? caption : key) + 1);
+          }
+        }
+        if (view.kind == BasicCardKind::HA_CALENDAR) {
+          // A missing runtime degrades to the entity-state face; never fail here.
+          label_capacity = std::max(label_capacity, ha_calendar::TITLE_MAX_LEN + 1);
+          unit_capacity = std::max(unit_capacity, sizeof(BasicHaCalendarFace::unit));
+          for (const auto* key : {"Calendar", "Free", "Done for the day"}) {
             const auto* caption = theme_.translate ? theme_.translate(key) : nullptr;
             label_capacity = std::max(label_capacity, std::strlen(caption ? caption : key) + 1);
           }
@@ -1083,6 +1095,7 @@ class PageBasicLvglPort final:public PageRendererPort {
           s.definition->definition.kind == BasicCardKind::ALARM ||
           s.definition->definition.kind == BasicCardKind::IMAGE ||
           s.definition->definition.kind == BasicCardKind::WIFI_QR ||
+          (s.definition->definition.kind == BasicCardKind::HA_CALENDAR && actions_.ha_calendar) ||
           (s.definition->definition.kind == BasicCardKind::CLEANING &&
            s.definition->definition.cleaning.mode != cleaning::Mode::STATUS) ||
           s.definition->definition.opens_subpage() ||
@@ -1179,7 +1192,8 @@ class PageBasicLvglPort final:public PageRendererPort {
           definition, {token.configuration, token.card}, state_, s.cell.column_span > 1 ? 2 : 1,
           theme_.temperature_unit, theme_.translate, media_, local_, relay_, fan_status_, percent_slider_,
           number_slider_, temperature_, timer_, cover_toggle_, access_, calendar_, timezone_, alarm_,
-          definition.kind == BasicCardKind::SCREEN_LOCK && actions_.screen_locked(actions_.owner));
+          definition.kind == BasicCardKind::SCREEN_LOCK && actions_.screen_locked(actions_.owner),
+          ha_calendar_);
       if(group_card(s))group_feedback(s,value);
       if (timer_card(s)) timer_feedback(s, value);
       if(definition.folder_mode==BasicFolderMode::CHILDREN) {
@@ -1208,6 +1222,7 @@ class PageBasicLvglPort final:public PageRendererPort {
                 (definition.kind == BasicCardKind::TOGGLE || definition.active_color);
       number = definition.kind == BasicCardKind::CLOCK || definition.kind == BasicCardKind::CALENDAR ||
                definition.kind == BasicCardKind::TIMER ||
+               (definition.kind == BasicCardKind::HA_CALENDAR && value.numeric) ||
                (definition.kind == BasicCardKind::CLIMATE &&
                 definition.climate.number != ClimateCardNumber::ICON) ||
                definition.kind == BasicCardKind::LOCAL_NUMBER ||
@@ -1298,7 +1313,8 @@ class PageBasicLvglPort final:public PageRendererPort {
     for(const auto selector:{static_cast<lv_style_selector_t>(LV_PART_MAIN),
          static_cast<lv_style_selector_t>(LV_PART_MAIN)|static_cast<lv_style_selector_t>(LV_STATE_CHECKED)})
       lv_obj_set_style_transition(w.button,definition.push_feedback?page_basic_push_transition():page_basic_no_transition(),selector);
-    write(w.unit,s.unit,active_.unit_capacity,value.unit);
+    write(w.unit, s.unit, active_.unit_capacity,
+          definition.kind == BasicCardKind::HA_CALENDAR ? std::string_view(value.ha_calendar.unit) : value.unit);
     if(now_playing){const char* empty="";if(lv_label_get_text(w.value)!=empty)lv_label_set_text_static(w.value,empty);}
     else {
       if (percent_value && slider_value) write_percent_sublabel(s, value.percent_slider);
@@ -1430,6 +1446,7 @@ class PageBasicLvglPort final:public PageRendererPort {
            definition.kind == BasicCardKind::ICON ||
            definition.kind == BasicCardKind::TEXT || definition.kind == BasicCardKind::DURATION ||
            definition.kind == BasicCardKind::CLOCK || definition.kind == BasicCardKind::CALENDAR ||
+           definition.kind == BasicCardKind::HA_CALENDAR ||
            definition.kind == BasicCardKind::STATUS || definition.kind == BasicCardKind::WEATHER ||
            definition.kind == BasicCardKind::FORECAST || definition.kind == BasicCardKind::FLIGHTS ||
            definition.kind == BasicCardKind::IMAGE)
@@ -1437,6 +1454,8 @@ class PageBasicLvglPort final:public PageRendererPort {
             : theme_.surface;
     if(checked)background=definition.custom_on?correct(definition.on_color):definition.custom_off&&!definition.theme_active?correct(active_card_color(definition.off_color)):theme_.active;
     if (value.sensor_color) background = correct(*value.sensor_color);
+    const auto calendar = calendar_paint(definition, value);
+    if (calendar.accent) background = calendar.background;
     const bool inline_qr = definition.kind == BasicCardKind::WIFI_QR && definition.qr_tile;
     if (inline_qr) background = 0xFFFFFF;
     const bool alarm_card = definition.kind == BasicCardKind::ALARM;
@@ -1457,7 +1476,9 @@ class PageBasicLvglPort final:public PageRendererPort {
         background = theme_.alarm_surface;
     }
     const auto foreground =
-        alarm_card || checked || definition.custom_off || value.sensor_color ? display_text_color_for_bg(background) : theme_.text;
+        alarm_card || checked || definition.custom_off || value.sensor_color || calendar.accent
+            ? display_text_color_for_bg(background)
+            : theme_.text;
     const auto pressed_foreground = custom_pressed ? display_text_color_for_bg(pressed_background) : foreground;
     const auto paint_foreground =
         custom_pressed && lv_obj_has_state(w.button, LV_STATE_PRESSED) ? pressed_foreground : foreground;
@@ -1503,7 +1524,16 @@ class PageBasicLvglPort final:public PageRendererPort {
       s.background = background;
       s.foreground = paint_foreground;
     }
-    if(w.fill) {
+    // Only the Calendar card dims the whole tile (no calendar available).
+    const lv_opa_t opacity = calendar.dim ? LV_OPA_50 : LV_OPA_COVER;
+    if (lv_obj_get_style_opa(w.button, LV_PART_MAIN) != opacity) lv_obj_set_style_opa(w.button, opacity, LV_PART_MAIN);
+    if (w.fill && calendar.progress) {
+      // Current mode: darkened "elapsed" from the left over the accent tile.
+      s.fill_percent = calendar.progress;
+      update_fill_geometry(s);
+      lv_obj_set_style_bg_color(w.fill, lv_color_hex(calendar.fill), LV_PART_MAIN);
+      espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(w.fill, false);
+    } else if(w.fill) {
       if (definition.kind == BasicCardKind::PERCENT_SLIDER ||
           definition.kind == BasicCardKind::NUMBER_SLIDER ||
           definition.kind == BasicCardKind::LIGHT_TEMPERATURE ||
@@ -1603,7 +1633,7 @@ class PageBasicLvglPort final:public PageRendererPort {
     // so a second poll cannot consume a change or lose a simultaneous report.
     using Kind = BasicCardKind;
     const auto bit = [](Kind kind) { return uint64_t{1} << static_cast<unsigned>(kind); };
-    static_assert(static_cast<unsigned>(Kind::SCREEN_LOCK) < 64);
+    static_assert(static_cast<unsigned>(Kind::HA_CALENDAR) < 64);
     uint64_t kinds = 0;
     const auto observe = [&](auto* owner, uint64_t& seen, Kind kind) {
       if (!owner) return;
@@ -1627,6 +1657,8 @@ class PageBasicLvglPort final:public PageRendererPort {
     if (kinds & bit(Kind::FAN_SWITCH)) kinds |= bit(Kind::FAN_OSCILLATE);
     observe(relay_, seen_relay_, Kind::LOCAL_RELAY);
     observe(forecasts_, seen_forecast_, Kind::FORECAST);
+    observe(ha_calendar_, seen_ha_calendar_, Kind::HA_CALENDAR);
+    if (kinds & bit(Kind::CALENDAR)) kinds |= bit(Kind::HA_CALENDAR);  // Clock format follows the date owner.
     const bool locked = actions_.screen_locked && actions_.screen_locked(actions_.owner);
     if (locked != seen_screen_locked_) kinds |= bit(Kind::SCREEN_LOCK);
     seen_screen_locked_ = locked;
@@ -1914,7 +1946,8 @@ class PageBasicLvglPort final:public PageRendererPort {
     if (!shell || !shell->definition) return;
     const auto kind=shell->definition->definition.kind;
     if (kind != BasicCardKind::COVER && kind != BasicCardKind::PERCENT_SLIDER &&
-        kind != BasicCardKind::NUMBER_SLIDER && kind != BasicCardKind::LIGHT_TEMPERATURE)
+        kind != BasicCardKind::NUMBER_SLIDER && kind != BasicCardKind::LIGHT_TEMPERATURE &&
+        kind != BasicCardKind::HA_CALENDAR)
       return;
     slider_text_contrast_event(event, shell->port->widgets_[shell->index].fill);
   }
@@ -1937,6 +1970,38 @@ class PageBasicLvglPort final:public PageRendererPort {
   static bool seek_card(const Shell& shell) {
     return shell.definition&&(shell.definition->definition.kind==BasicCardKind::MEDIA_POSITION||
       (shell.definition->definition.kind==BasicCardKind::MEDIA_NOW_PLAYING&&shell.definition->definition.media.progress));
+  }
+  static bool calendar_progress_card(const Shell& shell) {
+    return shell.definition && shell.definition->definition.kind == BasicCardKind::HA_CALENDAR &&
+           shell.fill_percent > 0;
+  }
+  struct CalendarPaint {
+    bool accent{false}, dim{false};
+    uint32_t background{0}, fill{0};
+    uint8_t progress{0};
+  };
+  // Calendar phases that recolour the tile: urgent/current use the accent,
+  // a just-started meeting the darkened accent, with elapsed progress drawn
+  // as a darkened fill over the accent in current mode.
+  CalendarPaint calendar_paint(const BasicCardDefinition& definition, const BasicCardState& value) const {
+    CalendarPaint result;
+    if (definition.kind != BasicCardKind::HA_CALENDAR) return result;
+    using Phase = ha_calendar::Phase;
+    const uint32_t accent =
+        definition.custom_on
+            ? correct_display_color(definition.on_color, theme_.red_percent, theme_.green_percent, theme_.blue_percent)
+            : theme_.active;
+    const auto phase = value.ha_calendar.phase;
+    result.dim = value.ha_calendar.dim;
+    result.accent = phase == Phase::NEXT_URGENT || phase == Phase::CURRENT_PENDING_EPOCH ||
+                    phase == Phase::CURRENT_WORD || phase == Phase::CURRENT_COUNTDOWN ||
+                    phase == Phase::NOW_JUST_STARTED;
+    result.background = phase == Phase::NOW_JUST_STARTED ? ha_calendar::darken(accent, 62) : accent;
+    if (phase == Phase::CURRENT_WORD || phase == Phase::CURRENT_COUNTDOWN) {
+      result.fill = ha_calendar::darken(accent, 62);
+      result.progress = value.ha_calendar.progress;
+    }
+    return result;
   }
   static bool percent_card(const Shell& shell) {
     return shell.definition && shell.definition->definition.kind == BasicCardKind::PERCENT_SLIDER;
@@ -2383,12 +2448,13 @@ class PageBasicLvglPort final:public PageRendererPort {
       lv_obj_set_style_radius(w.fill, lv_obj_get_style_radius(w.button, LV_PART_MAIN), LV_PART_MAIN);
       return;
     }
-    const bool horizontal =
-        seek_card(shell);
+    // Calendar progress is display-only: it sizes the fill, never the slider.
+    const bool progress_only = calendar_progress_card(shell);
+    const bool horizontal = seek_card(shell) || progress_only;
     const auto width = lv_obj_get_width(w.button), height = lv_obj_get_height(w.button);
     const auto x = -lv_obj_get_style_pad_left(w.button, LV_PART_MAIN),
                y = -lv_obj_get_style_pad_top(w.button, LV_PART_MAIN);
-    if (horizontal && w.slider) {
+    if (horizontal && w.slider && !progress_only) {
       const auto slider_height = std::max<lv_coord_t>(1, height >= width ? width - 1 : height);
       lv_obj_set_size(w.slider, width, slider_height);
       lv_obj_align(w.slider, LV_ALIGN_CENTER, 0, 0);
@@ -3252,6 +3318,10 @@ class PageBasicLvglPort final:public PageRendererPort {
         }
       }
     }
+    if (definition.kind == BasicCardKind::HA_CALENDAR) {
+      if (port->actions_.ha_calendar) port->actions_.ha_calendar(port->actions_.owner, origin);
+      return;
+    }
     if (definition.kind == BasicCardKind::WIFI_QR) {
       if (!definition.qr_payload().empty() && port->actions_.wifi_qr)
         port->actions_.wifi_qr(port->actions_.owner, origin);
@@ -3408,6 +3478,7 @@ class PageBasicLvglPort final:public PageRendererPort {
   PageAlarmStateRuntime* alarm_{nullptr};
   PageImageTileView* image_tiles_{nullptr};
   PageQrTileView* qr_tiles_{nullptr};
+  PageHaCalendarRuntime* ha_calendar_{nullptr};
   std::array<Shell, Slots> shells_{};
   Arena active_, staged_;
   PageStore store_;
@@ -3421,7 +3492,8 @@ class PageBasicLvglPort final:public PageRendererPort {
       seen_timer_{0}, seen_temperature_{0}, seen_number_slider_{0}, seen_percent_slider_{0},
       seen_relay_{0}, seen_local_{0}, seen_theme_{0}, seen_forecast_{0},
       seen_media_{0}, seen_artwork_{0};
-  mutable uint64_t seen_fan_status_{0}, seen_state_{0}, seen_media_state_{0}, seen_image_tiles_{0}, seen_qr_tiles_{0};
+  mutable uint64_t seen_fan_status_{0}, seen_state_{0}, seen_media_state_{0}, seen_image_tiles_{0}, seen_qr_tiles_{0},
+      seen_ha_calendar_{0};
   PageBasicMemory memory_;
 };
 }  // namespace espcontrol::pages

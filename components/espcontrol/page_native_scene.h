@@ -297,7 +297,7 @@ public:
               &state_.relays, &state_.fans, &state_.percent, &state_.number,
               &state_.temperature, &state_.timers, &state_.covers,
               &state_.access, &state_.calendar, &state_.timezones,
-              &state_.alarms, &tile_view_, &qr_view_),
+              &state_.alarms, &tile_view_, &qr_view_, &state_.ha_calendars),
         renderer_(limits, allocator, view_),
         input_(view_, renderer_, commands_), image_resources_(*this),
         resources_({{&modals_, &image_resources_, &renderer_, &commands_,

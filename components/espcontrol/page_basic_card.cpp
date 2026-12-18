@@ -1,5 +1,6 @@
 #include "page_basic_card.h"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -489,6 +490,17 @@ bool prepare_basic_card(const PageStore& store, CardId id, BasicCardDefinition& 
     out.unit = {};
     out.icon = out.icon_on = "";
     out.default_label = "Date";
+  } else if (type == "ha_calendar") {
+    out.kind = BasicCardKind::HA_CALENDAR;
+    out.ha_calendar = {cfg_option_value(options, "display_mode") == "current",
+                       cfg_option_value(options, "modal_layout") == "column",
+                       static_cast<uint8_t>(ha_calendar::normalize_urgent_minutes(
+                           cfg_option_value(options, "urgent_minutes")))};
+    out.sensor = {};
+    out.unit = {};
+    // Shown only for the Free (current mode) and Done for the day (next mode) faces.
+    out.icon = out.icon_on = out.ha_calendar.current ? "Calendar Check" : "Sofa";
+    out.default_label = "Calendar";
   } else if (type == "vacuum" || type == "lawn_mower") {
     const bool mower = type == "lawn_mower";
     out.kind = BasicCardKind::CLEANING;
@@ -648,7 +660,7 @@ bool prepare_basic_card(const PageStore& store, CardId id, BasicCardDefinition& 
   } else {
     // Fork card types whose native renderer port is not finished yet render as
     // the inert placeholder below instead of failing the whole scene.
-    const bool pending_native_port = type == "solar" || type == "ha_calendar";
+    const bool pending_native_port = type == "solar";
     if (!pending_native_port &&
         card_runtime::card_type_id(std::string(type)) != card_runtime::CardTypeId::UNKNOWN)
       return false;
@@ -897,6 +909,98 @@ const char *basic_card_default_label(const BasicCardDefinition &card,PageCardTra
   const auto *translated=card.default_label&&translate?translate(card.default_label):nullptr;
   return translated?translated:card.default_label;
 }
+BasicCardState read_basic_ha_calendar(const BasicCardDefinition& card, ConfigurationHandle handle,
+                                      PageEntityStateRuntime& state, PageCardTranslate translate,
+                                      PageHaCalendarRuntime* runtime) {
+  namespace cal = ha_calendar;
+  BasicCardState result;
+  if (card.kind != BasicCardKind::HA_CALENDAR) return result;
+  std::array<cal::EntityInput, cal::MAX_ENTITIES_PER_CARD> inputs{};
+  size_t count = 0;
+  cal::for_each_entity(card.entity, [&](std::string_view entity) {
+    auto& input = inputs[count++];
+    const auto primary = find(state, handle, entity);
+    input.available = available(primary);
+    input.active = input.available && equal_state(primary.value, "on");
+    const auto message = find(state, handle, entity, "message");
+    if (message.status == PageEntityStatus::AVAILABLE) input.title = message.value;
+    time_t epoch = 0;
+    const auto start = find(state, handle, entity, "start_time");
+    if (start.status == PageEntityStatus::AVAILABLE && cal::parse_local_timestamp(start.value, epoch))
+      input.start = epoch;
+    epoch = 0;
+    const auto end = find(state, handle, entity, "end_time");
+    if (end.status == PageEntityStatus::AVAILABLE && cal::parse_local_timestamp(end.value, epoch))
+      input.end = epoch;
+  });
+  PageHaCalendarSnapshot poll;
+  cal::FaceInput input;
+  input.entities = inputs.data();
+  input.entity_count = count;
+  if (runtime && runtime->snapshot(handle, poll)) {
+    input.fetch_done = poll.fetch_done;
+    input.poll = poll.summary();
+  }
+  if (!runtime) poll.now = static_cast<int64_t>(std::time(nullptr));
+  input.current_mode = card.ha_calendar.current;
+  input.urgent_secs = static_cast<int64_t>(card.ha_calendar.urgent_minutes) * 60;
+  const auto face = cal::compute_face(input, poll.now);
+  auto& out = result.ha_calendar;
+  out.phase = face.phase;
+  out.progress = face.progress;
+  out.dim = face.dim;
+  const auto word = [&](const char* key) {
+    const char* caption = translate ? translate(key) : nullptr;
+    copy_display_text(out.unit, sizeof(out.unit), caption ? caption : key);
+  };
+  const auto label = [&](const char* key) {
+    const char* caption = translate ? translate(key) : nullptr;
+    result.label = caption ? caption : key;
+  };
+  const auto title = [&]() {
+    copy_display_text(result.text, sizeof(result.text), face.title, cal::TITLE_MAX_LEN);
+    result.formatted_label = true;
+  };
+  result.label = card.label.empty() ? std::string_view(basic_card_default_label(card, translate)) : card.label;
+  result.numeric = true;
+  switch (face.phase) {
+    case cal::Phase::NO_DATA:
+    case cal::Phase::NO_EVENT:
+      std::snprintf(result.number, sizeof(result.number), "--");
+      break;
+    case cal::Phase::FREE:
+      result.numeric = false;
+      label("Free");
+      break;
+    case cal::Phase::DONE:
+      result.numeric = false;
+      label("Done for the day");
+      break;
+    case cal::Phase::CURRENT_PENDING_EPOCH:
+      title();
+      word("In progress");
+      break;
+    case cal::Phase::CURRENT_WORD:
+      title();
+      word(face.just_started ? "Just started" : "In progress");
+      break;
+    case cal::Phase::CURRENT_COUNTDOWN:
+      title();
+      cal::format_countdown(face.seconds, result.number, sizeof(result.number), out.unit, sizeof(out.unit));
+      break;
+    case cal::Phase::NEXT_COUNTDOWN:
+    case cal::Phase::NEXT_URGENT:
+      title();
+      cal::face_countdown(face.seconds, result.number, sizeof(result.number), out.unit, sizeof(out.unit));
+      break;
+    case cal::Phase::NOW_JUST_STARTED:
+    case cal::Phase::NOW:
+      title();
+      word("Now");
+      break;
+  }
+  return result;
+}
 static BasicCardState read_basic_card_base(
     const BasicCardDefinition& card, ConfigurationHandle handle, PageEntityStateRuntime& state,
     int duration_components, std::string_view temperature_unit, PageCardTranslate translate,
@@ -904,7 +1008,8 @@ static BasicCardState read_basic_card_base(
     PageFanStatusRuntime* fan_status, PagePercentSliderRuntime* percent_slider,
     PageNumberSliderRuntime* number_slider, PageLightTemperatureRuntime* temperature, PageTimerRuntime* timer,
     PageCoverToggleRuntime* cover_toggle, PageAccessStateRuntime* access, PageCalendarRuntime* calendar,
-    PageTimezoneRuntime* timezone, PageAlarmStateRuntime* alarm_owner, bool screen_locked) {
+    PageTimezoneRuntime* timezone, PageAlarmStateRuntime* alarm_owner, bool screen_locked,
+    PageHaCalendarRuntime* ha_calendar_owner) {
   BasicCardState result;
   if(card.kind==BasicCardKind::FORECAST)return result;
   if (card.kind == BasicCardKind::SCREEN_LOCK) {
@@ -981,6 +1086,8 @@ static BasicCardState read_basic_card_base(
     result.clock_city_label = text.city;
     return result;
   }
+  if (card.kind == BasicCardKind::HA_CALENDAR)
+    return read_basic_ha_calendar(card, handle, state, translate, ha_calendar_owner);
   if (card.kind == BasicCardKind::CALENDAR) {
     const auto text = format_calendar_card(calendar ? calendar->read(handle) : PageCalendarState{},
                                            card.calendar_time, translate);
@@ -2018,11 +2125,12 @@ BasicCardState read_basic_card(
     PageFanStatusRuntime* fan_status, PagePercentSliderRuntime* percent_slider,
     PageNumberSliderRuntime* number_slider, PageLightTemperatureRuntime* temperature, PageTimerRuntime* timer,
     PageCoverToggleRuntime* cover_toggle, PageAccessStateRuntime* access, PageCalendarRuntime* calendar,
-    PageTimezoneRuntime* timezone, PageAlarmStateRuntime* alarm_owner, bool screen_locked) {
+    PageTimezoneRuntime* timezone, PageAlarmStateRuntime* alarm_owner, bool screen_locked,
+    PageHaCalendarRuntime* ha_calendar_owner) {
   auto result = read_basic_card_base(card, handle, state, duration_components, temperature_unit, translate,
                                      media_owner, local, relay, fan_status, percent_slider, number_slider,
                                      temperature, timer, cover_toggle, access, calendar, timezone,
-                                     alarm_owner, screen_locked);
+                                     alarm_owner, screen_locked, ha_calendar_owner);
   if (card.supporting_information != BasicSupportingInformation::OFF)
     apply_card_supporting_information(result, card, handle, state, translate, screen_locked);
   return result;
