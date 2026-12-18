@@ -58,6 +58,14 @@ export function haCalendarUrgentMinutes(b: any): number {
     return normalizeHaCalendarUrgentMinutes(configOptionValue(b && b.options, HA_CALENDAR_URGENT_MINUTES_OPTION));
 }
 
+// Normalises the minutes-before-event option inside a saved options string,
+// omitting the default value.
+export function normalizeHaCalendarOptions(options: any): string {
+    const b = { options: String(options || "") };
+    setHaCalendarUrgentMinutes(b, haCalendarUrgentMinutes(b));
+    return b.options;
+}
+
 export function setHaCalendarUrgentMinutes(b: any, minutes: any): string {
     if (!b) return "";
     const normalized = normalizeHaCalendarUrgentMinutes(minutes);
