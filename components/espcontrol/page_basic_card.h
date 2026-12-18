@@ -268,6 +268,10 @@ BasicCardState read_basic_card(
     PageCalendarRuntime* calendar = nullptr, PageTimezoneRuntime* timezone = nullptr,
     PageAlarmStateRuntime* alarm = nullptr, bool screen_locked = false,
     PageHaCalendarRuntime* ha_calendar = nullptr);
+// Solar sensors named by a Solar card's options, read from that card's
+// declared entity edges (state and unit_of_measurement). Views last until
+// the next delivery. Shared by the card face, Flow diagram and panel.
+void read_solar_fields(ConfigurationHandle, std::string_view options, PageEntityStateRuntime&, solar::Fields& out);
 // Solar card fields read from this card's declared entity edges.
 void read_basic_solar_fields(const BasicCardDefinition&, ConfigurationHandle, PageEntityStateRuntime&,
                              solar::Fields& out);
