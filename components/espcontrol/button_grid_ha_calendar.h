@@ -732,7 +732,9 @@ inline uint32_t next_ha_calendar_call_id() {
 #ifdef ESPCONTROL_SDK_HA_ACTION_IDS
   return ha_next_sdk_action_response_call_id();
 #else
+  // Stay below the native renderer's 460000+ range.
   static uint32_t call_id = 430000;
+  if (call_id >= 460000) call_id = 430000;
   return call_id++;
 #endif
 }

@@ -416,6 +416,16 @@ struct FlowFace {
   uint32_t grid_text_color{FLOW_COLOR_EXPORT};
   const char *grid_label{"From Grid"};  // "To Grid" while exporting
 };
+// Rounds a percentage ratio to int after clamping in floating point, so huge
+// or garbage sensor values never overflow the integer conversion.
+inline int ratio_percent(double numerator, double denominator) {
+  if (!(denominator > 0.0)) return 0;
+  double pct = numerator / denominator * 100.0 + 0.5;
+  if (!(pct > 0.0)) return 0;
+  if (pct > 1000.0) pct = 1000.0;
+  return static_cast<int>(pct);
+}
+
 inline FlowFace compute_flow(const Fields &f, bool invert_production, double max_power_kw) {
   FlowFace out;
   out.has_battery = f[BATTERY].configured;
@@ -423,11 +433,11 @@ inline FlowFace compute_flow(const Fields &f, bool invert_production, double max
   const double solar_kw = to_kw(f[PRODUCTION], false);
   const auto of_solar = [&](double kw) {
     if (solar_kw <= 0.001) return 0;
-    return static_cast<int>(std::fabs(kw) / solar_kw * 100.0 + 0.5);
+    return ratio_percent(std::fabs(kw), solar_kw);
   };
   // Solar: % of rated max when configured, otherwise a full ring.
   int solar_pct = 100;
-  if (max_power_kw > 0.001) solar_pct = static_cast<int>(std::fabs(solar_kw) / max_power_kw * 100.0 + 0.5);
+  if (max_power_kw > 0.001) solar_pct = ratio_percent(std::fabs(solar_kw), max_power_kw);
   flow_text(f[PRODUCTION], false, out.solar.text, sizeof(out.solar.text));
   out.solar.percent = static_cast<uint8_t>(clamp_percent(solar_pct));
   // Home: share of the house's demand met by production right now.
@@ -436,7 +446,7 @@ inline FlowFace compute_flow(const Fields &f, bool invert_production, double max
   if (std::fabs(home_kw) > 0.001) {
     const double prod_abs = std::fabs(solar_kw), home_abs = std::fabs(home_kw);
     const double met = prod_abs < home_abs ? prod_abs : home_abs;
-    home_pct = static_cast<int>(met / home_abs * 100.0 + 0.5);
+    home_pct = ratio_percent(met, home_abs);
   }
   flow_text(f[CONSUMPTION], false, out.home.text, sizeof(out.home.text));
   out.home.percent = static_cast<uint8_t>(clamp_percent(home_pct));
@@ -454,7 +464,7 @@ inline FlowFace compute_flow(const Fields &f, bool invert_production, double max
     if (out.exporting)
       pct = of_solar(to_kw_v);
     else if (out.importing && std::fabs(home_kw) > 0.001)
-      pct = static_cast<int>(std::fabs(from_kw_v) / std::fabs(home_kw) * 100.0 + 0.5);
+      pct = ratio_percent(std::fabs(from_kw_v), std::fabs(home_kw));
     out.grid.percent = static_cast<uint8_t>(clamp_percent(pct));
     if (out.exporting) {
       flow_text(f[TO_GRID], false, out.grid.text, sizeof(out.grid.text));

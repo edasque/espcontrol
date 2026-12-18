@@ -182,6 +182,8 @@ void parsing() {
   assert(events[2].start == 150 && events[2].title[0] == '\0');
   sort_events(events, count);
   assert(events[0].start == 100 && events[1].start == 150 && events[2].start == 300);
+  // Garbage epochs that could overflow countdown arithmetic are dropped.
+  assert(parse_events("-9000000000000000000|1|Bad\n9000000000000000000|1|Bad\n1|9000000000000000000|Bad\n", events, 4) == 0);
   // Titles may contain separators.
   count = parse_events("1|2|a|b", events, 4);
   assert(count == 1 && std::string(events[0].title) == "a|b");
