@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <limits>
 #include <string>
 #include <vector>
@@ -975,6 +976,138 @@ void calendar_profile(const DeviceUiLimits& limits) {
                                     nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &calendar)
                         .number,
                     "--") == 0);
+  }
+}
+
+struct CalendarTransport : PageHaCalendarRequests {
+  bool active{false};
+  void* owner{nullptr};
+  PageHaCalendarToken token;
+  Receive receive{nullptr};
+  uint32_t clock{100};
+  int64_t wall{1800000000};
+  bool connected() const override { return true; }
+  uint32_t connection_generation() const override { return 1; }
+  uint32_t now_ms() const override { return clock; }
+  int64_t epoch() const override { return wall; }
+  bool start(void* o, PageHaCalendarToken t, std::string_view, Receive r) override {
+    active = true; owner = o; token = t; receive = r; return true;
+  }
+  void cancel(void*, PageHaCalendarToken) override { active = false; }
+  void reply(const std::string& payload) { assert(active); active = false; receive(owner, token, payload, true); }
+};
+std::string utc_iso(int64_t epoch) {
+  const time_t value = static_cast<time_t>(epoch);
+  struct tm parts {};
+  gmtime_r(&value, &parts);
+  char text[32];
+  std::snprintf(text, sizeof(text), "%04d-%02d-%02dT%02d:%02d:%02dZ", parts.tm_year + 1900, parts.tm_mon + 1,
+                parts.tm_mday, parts.tm_hour, parts.tm_min, parts.tm_sec);
+  return text;
+}
+void ha_calendar_profile(const DeviceUiLimits& limits) {
+  {
+    Fixture fixture(limits, "calendar.work, calendar.home;Work;Power;Power;sensor.x;W;ha_calendar;;"
+                            "display_mode=current,urgent_minutes=10,modal_layout=column");
+    BasicCardDefinition d;
+    TextPool text;
+    assert(prepare_basic_card(fixture.store, 0, d, &text));
+    assert(d.kind == BasicCardKind::HA_CALENDAR && d.ha_calendar.current && d.ha_calendar.column &&
+           d.ha_calendar.urgent_minutes == 10 && !d.ha_input && d.label == "Work" && d.sensor.empty() &&
+           d.unit.empty() && d.icon == "Calendar Check" && d.icon_on == d.icon);
+  }
+  {
+    Fixture fixture(limits, "calendar.work;;;;;;ha_calendar;;urgent_minutes=7");
+    BasicCardDefinition d;
+    assert(prepare_basic_card(fixture.store, 0, d));
+    assert(d.kind == BasicCardKind::HA_CALENDAR && !d.ha_calendar.current && !d.ha_calendar.column &&
+           d.ha_calendar.urgent_minutes == 5 && d.icon == "Sofa" && d.label.empty() &&
+           std::string_view(basic_card_default_label(d)) == "Calendar");
+  }
+  {
+    // Solar still renders the inert placeholder until its port lands.
+    Fixture fixture(limits, "sensor.solar;Sun;;;;;solar;;mode=live");
+    BasicCardDefinition d;
+    assert(prepare_basic_card(fixture.store, 0, d));
+    assert(d.kind == BasicCardKind::EMPTY && d.label == "Sun" &&
+           std::string_view(d.default_label) == "Unavailable");
+  }
+  constexpr int64_t T = 1800000000;
+  for (bool current : {false, true}) {
+    Fixture fixture(limits, std::string("calendar.work,calendar.home;;;;;;ha_calendar;;") +
+                                (current ? "display_mode=current" : ""));
+    BasicCardDefinition d;
+    assert(prepare_basic_card(fixture.store, 0, d));
+    Arena arena;
+    Subscriptions subscriptions;
+    PageCardDependencies deps;
+    PageEntityStateRuntime graph(deps, arena, subscriptions, {32, 32, 2048});
+    CalendarTransport transport;
+    PageHaCalendarRuntime runtime(arena, transport);
+    assert(runtime.prepare(fixture.store) && graph.prepare(fixture.store));
+    runtime.activate_prepared(fixture.store);
+    graph.activate_prepared(fixture.store);
+    const auto read = [&]() { return read_basic_ha_calendar(d, {17, 0}, graph, nullptr, &runtime); };
+    auto value = read();
+    using Phase = ha_calendar::Phase;
+    assert(value.ha_calendar.phase == Phase::NO_DATA && value.ha_calendar.dim && value.numeric &&
+           std::strcmp(value.number, "--") == 0 && value.label == "Calendar");
+    // The generic reader dispatches to the same face.
+    const auto generic = read_basic_card(d, {17, 0}, graph, 2, "°C", nullptr, nullptr, nullptr, nullptr, nullptr,
+                                         nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                         nullptr, false, &runtime);
+    assert(generic.ha_calendar.phase == Phase::NO_DATA);
+    // A running meeting reported by calendar.home.
+    subscriptions.send("calendar.work", "", "off");
+    subscriptions.send("calendar.home", "", "on");
+    subscriptions.send("calendar.home", "message", "Review");
+    subscriptions.send("calendar.home", "start_time", utc_iso(T - 600).c_str());
+    subscriptions.send("calendar.home", "end_time", utc_iso(T + 1800).c_str());
+    value = read();
+    if (current) {
+      assert(value.ha_calendar.phase == Phase::CURRENT_WORD && !value.ha_calendar.dim);
+      assert(value.formatted_label && std::strcmp(value.text, "Review") == 0);
+      assert(std::strcmp(value.ha_calendar.unit, "In progress") == 0 && value.ha_calendar.progress == 25);
+    } else {
+      assert(value.ha_calendar.phase == Phase::NOW && std::strcmp(value.ha_calendar.unit, "Now") == 0);
+    }
+    // The poll knows the next meeting.
+    transport.clock += PageHaCalendarRuntime::READY_DELAY_MS;
+    runtime.loop();
+    transport.reply(std::to_string(T + 4200) + "|" + std::to_string(T + 6000) + "|Planning\n");
+    runtime.loop();
+    transport.reply("");
+    value = read();
+    if (current) {
+      assert(value.ha_calendar.phase == Phase::CURRENT_WORD);
+    } else {
+      assert(value.ha_calendar.phase == Phase::NEXT_COUNTDOWN && std::strcmp(value.number, "1") == 0 &&
+             std::strcmp(value.ha_calendar.unit, "h 10m") == 0 && std::strcmp(value.text, "Planning") == 0);
+    }
+    // Translations reach the face words and labels.
+    const auto translate = [](const char* key) -> const char* {
+      return std::strcmp(key, "Now") == 0 ? "Maintenant" : std::strcmp(key, "Free") == 0 ? "Libre" : nullptr;
+    };
+    subscriptions.send("calendar.home", "", "off");
+    subscriptions.send("calendar.home", "start_time", utc_iso(T + 4200).c_str());
+    subscriptions.send("calendar.home", "end_time", utc_iso(T + 6000).c_str());
+    value = read_basic_ha_calendar(d, {17, 0}, graph, translate, &runtime);
+    if (current)
+      assert(value.ha_calendar.phase == Phase::FREE && !value.numeric && value.label == "Libre");
+    else
+      assert(value.ha_calendar.phase == Phase::NEXT_COUNTDOWN);
+    // After the last meeting of the day: Done (next mode) / Free (current mode).
+    transport.wall = T + 7000;
+    value = read();
+    assert(value.ha_calendar.phase == (current ? Phase::FREE : Phase::DONE) && !value.numeric);
+    if (!current) assert(value.label == "Done for the day");
+    const auto before = allocations;
+    for (int n = 0; n < 100; ++n) (void)read();
+    assert(allocations == before);
+    // A stale configuration handle reads as no poll data.
+    assert(read_basic_ha_calendar(d, {18, 0}, graph, nullptr, &runtime).ha_calendar.phase == Phase::NO_DATA);
+    runtime.retire_active();
+    graph.retire_active();
   }
 }
 void cover_status_translation_profile(const DeviceUiLimits& limits) {
@@ -2300,6 +2433,7 @@ int main() {
     access_profile(limits);
     cleaning_profile(limits);
     calendar_profile(limits);
+    ha_calendar_profile(limits);
     clock_profile(limits);
     number_layout_profile(limits);
     alarm_profile(limits);
