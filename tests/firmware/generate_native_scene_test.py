@@ -33,6 +33,7 @@ for family, name in (
         ('media_control', 'PageMediaControlModalEnvironment'),
         ('weather', 'PageWeatherModalStyle'),
         ('ha_calendar', 'PageHaCalendarModalStyle'),
+        ('solar', 'PageSolarModalStyle'),
         ('confirmation', 'PageConfirmationModalEnvironment'),
         ('alarm', 'PageAlarmModalEnvironment'),
         ('expanded_image', 'PageExpandedImageModalEnvironment'),

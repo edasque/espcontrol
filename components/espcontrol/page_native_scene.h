@@ -44,6 +44,7 @@ public:
   PAGE_NATIVE_STYLE(PageMediaControlModalEnvironment);
   PAGE_NATIVE_STYLE(PageWeatherModalStyle);
   PAGE_NATIVE_STYLE(PageHaCalendarModalStyle);
+  PAGE_NATIVE_STYLE(PageSolarModalStyle);
   PAGE_NATIVE_STYLE(PageConfirmationModalEnvironment);
   PAGE_NATIVE_STYLE(PageAlarmModalEnvironment);
   PAGE_NATIVE_STYLE(PageExpandedImageModalEnvironment);
@@ -1284,6 +1285,9 @@ private:
     a.ha_calendar = [](void *o, PageBindingToken t) {
       self(o).open(t, ControlModalKind::HA_CALENDAR);
     };
+    a.solar = [](void *o, PageBindingToken t) {
+      self(o).open(t, ControlModalKind::SOLAR);
+    };
     a.media_control = [](void *o, PageBindingToken t) {
       self(o).open(t, ControlModalKind::MEDIA_CONTROL);
     };
@@ -1397,6 +1401,7 @@ private:
     PAGE_NATIVE_RESOLVER(volume, PageMediaVolumeModalEnvironment);
     PAGE_NATIVE_RESOLVER(weather, PageWeatherModalStyle);
     PAGE_NATIVE_RESOLVER(ha_calendar, PageHaCalendarModalStyle);
+    PAGE_NATIVE_RESOLVER(solar, PageSolarModalStyle);
     PAGE_NATIVE_RESOLVER(confirmation, PageConfirmationModalEnvironment);
     PAGE_NATIVE_RESOLVER(alarm, PageAlarmModalEnvironment);
     PAGE_NATIVE_RESOLVER(image, PageExpandedImageModalEnvironment);

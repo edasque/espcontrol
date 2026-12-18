@@ -919,14 +919,13 @@ const char *basic_card_default_label(const BasicCardDefinition &card,PageCardTra
   const auto *translated=card.default_label&&translate?translate(card.default_label):nullptr;
   return translated?translated:card.default_label;
 }
-void read_basic_solar_fields(const BasicCardDefinition& card, ConfigurationHandle handle,
-                             PageEntityStateRuntime& state, solar::Fields& out) {
+void read_solar_fields(ConfigurationHandle handle, std::string_view options, PageEntityStateRuntime& state,
+                       solar::Fields& out) {
   for (auto& field : out) field = {};
-  if (card.kind != BasicCardKind::SOLAR) return;
   solar::EntityBuffer entity;
   for (size_t i = 0; i < solar::FIELD_COUNT; ++i) {
     auto& field = out[i];
-    if (!solar::field_entity(card.solar_options(), static_cast<solar::Field>(i), entity)) continue;
+    if (!solar::field_entity(options, static_cast<solar::Field>(i), entity)) continue;
     field.configured = true;
     const auto primary = find(state, handle, entity.view());
     // The legacy card also treats an empty state as unavailable.
@@ -935,6 +934,14 @@ void read_basic_solar_fields(const BasicCardDefinition& card, ConfigurationHandl
     const auto unit = find(state, handle, entity.view(), "unit_of_measurement");
     if (unit.status == PageEntityStatus::AVAILABLE) field.unit = unit.value;
   }
+}
+void read_basic_solar_fields(const BasicCardDefinition& card, ConfigurationHandle handle,
+                             PageEntityStateRuntime& state, solar::Fields& out) {
+  if (card.kind != BasicCardKind::SOLAR) {
+    for (auto& field : out) field = {};
+    return;
+  }
+  read_solar_fields(handle, card.solar_options(), state, out);
 }
 BasicCardState read_basic_solar(const BasicCardDefinition& card, ConfigurationHandle handle,
                                 PageEntityStateRuntime& state, PageCardTranslate translate) {

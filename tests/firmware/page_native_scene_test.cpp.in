@@ -103,6 +103,7 @@ struct PageNativeModalStyles {
   TestStyle<PageMediaControlModalEnvironment> media;
   PageWeatherModalStyle weather;
   TestStyle<PageHaCalendarModalStyle> ha_calendar;
+  TestStyle<PageSolarModalStyle> solar;
   TestStyle<PageConfirmationModalEnvironment> confirmation;
   TestStyle<PageAlarmModalEnvironment> alarm;
   TestStyle<PageExpandedImageModalEnvironment> image;
@@ -150,6 +151,7 @@ class PageNativeModalBank : public PageRuntimeResources {
         PageHaCalendarSnapshot snapshot;
         if (owner.resources_calendars.snapshot(card, snapshot)) return ControlModalKind::HA_CALENDAR;
       }
+      if (type == "solar") return ControlModalKind::SOLAR;
       if (page_confirmation_policy(store,card).enabled()) return ControlModalKind::SWITCH_CONFIRMATION;
       return ControlModalKind::NONE;
     }
@@ -159,7 +161,7 @@ class PageNativeModalBank : public PageRuntimeResources {
     bool connected() const override { return online; }
     uint32_t connection_generation() const override { return connection; }
     // Like the production families: local settings and cached calendar events stay available offline.
-    static bool offline_kind(ControlModalKind t) { return t==ControlModalKind::NETWORK_STATUS || t==ControlModalKind::HA_CALENDAR; }
+    static bool offline_kind(ControlModalKind t) { return t==ControlModalKind::NETWORK_STATUS || t==ControlModalKind::HA_CALENDAR || t==ControlModalKind::SOLAR; }
     bool connected_for(ControlModalKind t) const override { return offline_kind(t) || online; }
     uint32_t connection_generation_for(ControlModalKind t) const override { return offline_kind(t)?0:connection; }
     void* create(const PageStore& store,ConfigurationHandle card,PageModalToken token) override {
@@ -186,6 +188,7 @@ class PageNativeModalBank : public PageRuntimeResources {
       if (t.kind==ControlModalKind::WIFI_QR) { PageWifiQrModalEnvironment e; return s.wifi.resolve(s.wifi.owner,t,c,e); }
       if (t.kind==ControlModalKind::WEATHER_FORECAST) { PageWeatherModalStyle e; return s.weather.resolve(s.weather.owner,t,c,e); }
       if (t.kind==ControlModalKind::HA_CALENDAR) { PageHaCalendarModalStyle e; return s.ha_calendar.resolve(s.ha_calendar.owner,t,c,e); }
+      if (t.kind==ControlModalKind::SOLAR) { PageSolarModalStyle e; return s.solar.resolve(s.solar.owner,t,c,e); }
       if (t.kind==ControlModalKind::SWITCH_CONFIRMATION) { PageConfirmationModalEnvironment e; return s.confirmation.resolve(s.confirmation.owner,t,c,e) && owner.confirm.bind(t,c); }
       if (t.kind==ControlModalKind::NETWORK_STATUS) { PageNetworkStatusEnvironment e; s.network.settings(s.network.owner,true); return s.network.resolve(s.network.owner,local,t,e); }
       return false;
@@ -285,6 +288,7 @@ struct Styles : PageNativeSceneStyles {
   TEST_STYLE(PageMediaControlModalEnvironment)
   TEST_STYLE(PageWeatherModalStyle)
   TEST_STYLE(PageHaCalendarModalStyle)
+  TEST_STYLE(PageSolarModalStyle)
   TEST_STYLE(PageConfirmationModalEnvironment)
   TEST_STYLE(PageAlarmModalEnvironment)
   TEST_STYLE(PageExpandedImageModalEnvironment)
@@ -1821,7 +1825,22 @@ template <size_t ProfileIndex> void main_grid_card_modes() {
       h.scene->loop();
       online = true;
     }
-    if (type == "solar") assert(std::string_view(lv_label_get_text(widget.label)) != "Configure");
+    if (type == "solar") {
+      // Native Solar face: no sensor state yet shows "--" under "Solar".
+      assert(std::string_view(lv_label_get_text(widget.label)) == "Solar" &&
+             std::string_view(lv_label_get_text(widget.value)) == "--");
+      // Tapping the card opens the breakdown panel for its source page.
+      assert(lv_obj_has_flag(widget.button, LV_OBJ_FLAG_CLICKABLE));
+      auto& navigation = static_cast<ApplicationSceneNavigation&>(*h.scene);
+      auto& modal = PageNativeModalBank::instance->runtime();
+      h.styles.page = NO_PAGE;
+      click(widget.button);
+      h.scene->loop();
+      assert(h.styles.page == 0 && modal.token().kind == ControlModalKind::SOLAR);
+      navigation.close_modal();
+      h.scene->loop();
+      assert(modal.token().kind == ControlModalKind::NONE);
+    }
     ++count;
   }
   assert(count > 0);
