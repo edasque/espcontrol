@@ -8,6 +8,7 @@
 #include "ha_calendar_logic.h"
 #include "media_group_discovery.h"
 #include "page_modal_admission.h"
+#include "solar_logic.h"
 #include "wifi_qr_codec.h"
 
 namespace espcontrol::pages {
@@ -218,20 +219,15 @@ class CardEmitter {
         return !guest_wifi_valid_entity(config.entity) || std::find(tabs.begin(),tabs.end(),"guest")==tabs.end() || pair(config.entity);
       }
       case Driver::SOLAR: {
-        // Mirrors setup_solar_card(): six optional sensors, each subscribed for
-        // its state and unit_of_measurement. Short keys are preferred; long keys
-        // are read for configs saved before the key abbreviation.
-        static constexpr const char *KEYS[][2] = {
-            {"p", "production"}, {"c", "consumption"}, {"n", "net"},
-            {"b", "battery"}, {"fg", "from_grid"}, {"tg", "to_grid"}};
-        for (const auto &key : KEYS) {
-          std::string entity = cfg_option_value(config.options, key[0]);
-          if (entity.empty()) entity = cfg_option_value(config.options, key[1]);
-          if (entity.empty()) continue;
-          if (entity.find('.') == std::string::npos) entity = "sensor." + entity;
-          if (!pair(entity) || !pair(entity, "unit_of_measurement")) return false;
-        }
-        return true;
+        // Mirrors the Solar card (legacy and native): six optional sensors,
+        // short keys before long keys, "sensor." restored when omitted, each
+        // read for its state and unit_of_measurement.
+        bool ok = true;
+        solar::for_each_entity(config.options, [&](solar::Field, std::string_view id) {
+          const std::string entity(id);
+          ok = ok && pair(entity) && pair(entity, "unit_of_measurement");
+        });
+        return ok;
       }
       case Driver::HA_CALENDAR: {
         // Mirrors the calendar card: comma-separated calendar.<object id>

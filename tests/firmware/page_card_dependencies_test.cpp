@@ -332,8 +332,26 @@ void ha_calendar_entities() {
   assert(declarations(";;;;;;ha_calendar;;").empty());
   assert(declarations("sensor.x;;;;;;ha_calendar;;").empty());
 }
+void solar_entities() {
+  const auto expected=[](std::initializer_list<const char*> entities){
+    std::set<std::string> result;
+    for (const auto* entity : entities)
+      for (const auto* attribute : {"", "unit_of_measurement"})
+        result.insert(std::string(entity)+"/"+attribute);
+    return result;
+  };
+  // Short keys, "sensor." restored, long keys as a fallback for empty or missing short keys.
+  assert(declarations(";Solar;;;;;solar;;m=flow,p=solar_power,c=,consumption=sensor.home,n=input_number.net,"
+                      "battery=batt,fg=grid_in,tg=grid_out,inv,mp=8")==
+         expected({"sensor.solar_power","sensor.home","input_number.net","sensor.batt","sensor.grid_in",
+                   "sensor.grid_out"}));
+  // The short key wins over the long one; duplicates share channels.
+  assert(declarations(";;;;;;solar;;p=a,production=b,c=a")==expected({"sensor.a"}));
+  assert(declarations(";;;;;;solar;;mode=live").empty());
+}
 }  // namespace
 int main() {
+  solar_entities();
   ha_calendar_entities();
   reordered_retained_card_membership();
   nested_ancestor_indicators();unlinked_legacy_child_folder_is_rejected();

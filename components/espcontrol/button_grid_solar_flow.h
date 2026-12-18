@@ -3,7 +3,9 @@
 // =============================================================================
 // Energy-flow diagram: lv_arc ring nodes (Solar, Home, Battery, Grid) whose
 // arc fill shows power as % of solar production. Connected by thin lines.
-// Called from solar_apply_card_face when ctx->mode == "flow".
+// Called from solar_apply_card_face when ctx->mode == "flow". Geometry,
+// colours, node texts and arc percentages come from solar_logic.h, which
+// the native renderer draws from as well.
 // =============================================================================
 #pragma once
 
@@ -37,19 +39,16 @@ struct SolarFlowWidgets {
 
 // ── Color constants ───────────────────────────────────────────────────────────
 
-static constexpr uint32_t FLOW_COLOR_SOLAR   = 0x50C878;  // mint green
-static constexpr uint32_t FLOW_COLOR_HOME    = 0x6699BB;  // steel blue
-static constexpr uint32_t FLOW_COLOR_BATTERY = 0x22C55E;  // green
+static constexpr uint32_t FLOW_COLOR_SOLAR   = espcontrol::solar::FLOW_COLOR_SOLAR;
+static constexpr uint32_t FLOW_COLOR_HOME    = espcontrol::solar::FLOW_COLOR_HOME;
+static constexpr uint32_t FLOW_COLOR_BATTERY = espcontrol::solar::FLOW_COLOR_BATTERY;
 // Grid color comes from ctx->accent_color (primary)
-static constexpr uint32_t FLOW_COLOR_EXPORT  = 0x22C55E;  // green (to-grid)
-static constexpr uint32_t FLOW_COLOR_IMPORT  = 0xF87171;  // red (from-grid)
+static constexpr uint32_t FLOW_COLOR_EXPORT  = espcontrol::solar::FLOW_COLOR_EXPORT;
+static constexpr uint32_t FLOW_COLOR_IMPORT  = espcontrol::solar::FLOW_COLOR_IMPORT;
 
 // Darken a color by mixing with black (factor 0-100, 100 = full black)
 static inline uint32_t flow_darken(uint32_t c, int factor) {
-  int r = ((c >> 16) & 0xFF) * (100 - factor) / 100;
-  int g = ((c >>  8) & 0xFF) * (100 - factor) / 100;
-  int b = ( c        & 0xFF) * (100 - factor) / 100;
-  return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+  return espcontrol::solar::darken(c, factor);
 }
 
 // ── Create a single arc node ──────────────────────────────────────────────────
@@ -153,7 +152,7 @@ inline lv_obj_t *solar_flow_make_line(lv_obj_t *parent,
 
 // ── Center dot ────────────────────────────────────────────────────────────────
 
-static constexpr int FLOW_CENTER_R = 7;  // center dot radius
+static constexpr int FLOW_CENTER_R = espcontrol::solar::FLOW_CENTER_R;  // center dot radius
 
 inline lv_obj_t *solar_flow_make_dot(lv_obj_t *parent, int x, int y, uint32_t color) {
   int sz = FLOW_CENTER_R * 2;
@@ -172,89 +171,53 @@ inline lv_obj_t *solar_flow_make_dot(lv_obj_t *parent, int x, int y, uint32_t co
 
 inline void solar_flow_init_widgets(SolarCardCtx *ctx, bool layout_2x2,
                                     const lv_font_t *font) {
+  (void)font;
   lv_obj_t   *btn = ctx->btn;
   lv_coord_t  W   = lv_obj_get_width(btn);
   lv_coord_t  H   = lv_obj_get_height(btn);
   SolarFlowWidgets *fw = ctx->flow_widgets;
 
   bool has_battery = !ctx->battery.entity_id.empty();
-  bool has_grid    = !ctx->from_grid.entity_id.empty() || !ctx->to_grid.entity_id.empty();
-
-  int offset_x = -(int)(W * 0.05f);
-  int node_sz  = layout_2x2 ? (int)(W * 0.264f) : (int)(W * 0.432f);
-  if (node_sz < 44) node_sz = 44;
-  if (node_sz > 90) node_sz = 90;
-
-  int r  = node_sz / 2;
-  int cd = FLOW_CENTER_R * 2;  // gap at center junction
-
+  const auto l = espcontrol::solar::flow_layout(W, H, layout_2x2, has_battery);
+  const int node_sz = l.node_size;
   const lv_font_t *sf = ctx->small_font;
   uint32_t grid_color = ctx->accent_color;
 
-  int cx = W / 2 + offset_x, cy = H / 2;
-  int grid_x  = (int)(W * 0.18f) + offset_x;
-  int home_x  = (int)(W * 0.82f) + offset_x;
+  auto line = [&](const espcontrol::solar::FlowLine &g, uint32_t color) -> lv_obj_t * {
+    if (!g.used) return nullptr;
+    lv_obj_t *o = lv_obj_create(btn);
+    lv_obj_set_pos(o, g.x, g.y);
+    lv_obj_set_size(o, g.w, g.h);
+    lv_obj_set_style_bg_color(o, lv_color_hex(color), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(o, LV_OPA_50, LV_PART_MAIN);
+    lv_obj_set_style_border_width(o, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(o, 1, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(o, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+    return o;
+  };
 
-  if (!layout_2x2) {
+  // Lines first (behind nodes). Solar & Battery labels above (2); others below (0).
+  if (!l.two_by_two) {
     // ── 1×1 or 2-node: simple vertical ──
-    int solar_y = (int)(H * 0.22f);
-    int home_y  = (int)(H * 0.75f);
-    fw->line_top = solar_flow_make_line(btn, cx, solar_y + r, cx, home_y - r, FLOW_COLOR_SOLAR);
-    fw->solar_node = solar_flow_make_node(btn, cx, solar_y, node_sz, FLOW_COLOR_SOLAR, sf, "Solar", 2);
-    fw->home_node  = solar_flow_make_node(btn, cx, home_y,  node_sz, FLOW_COLOR_HOME,  sf, "Home");
-
-  } else if (has_battery) {
-    // ── Battery layout ──────────────────────────────────────────────────────
-    // Solar moves to top-left (midpoint between top-centre and grid).
-    // Battery appears top-right (above Home, same row as new Solar).
-    // Centre junction dot stays at (solar_x, cy) — same column as solar,
-    // same row as grid / home.
-    //
-    //  [Solar TL]                [Battery TR]
-    //       |                         |
-    //  [Grid L] ——[·junction]—— [Home R]
-    //
-    // All lines are horizontal or vertical.
-
-    int solar_y = (int)(H * 0.18f) + 10;      // +10px down from original
-    int solar_x = (cx + grid_x) / 2 + 15;    // midpoint X + 15px right
-    int junc_x  = solar_x;                    // junction same column as solar
-    int bat_x   = home_x;                     // battery above home
-    int bat_y   = solar_y;                    // same row as solar
-
-    // Horizontal bus for Grid/Home: 40px below centre
-    int bus_y = cy + 40;
-
-    // Lines (behind nodes)
-    fw->line_top  = solar_flow_make_line(btn, solar_x, solar_y + r, solar_x, bus_y - cd, FLOW_COLOR_SOLAR);
-    fw->line_bot  = solar_flow_make_line(btn, bat_x,   bat_y + r,   bat_x,   bus_y - r - cd, FLOW_COLOR_BATTERY);
-    fw->line_left = solar_flow_make_line(btn, grid_x + r, bus_y, junc_x - cd, bus_y,     grid_color);
-    fw->line_right= solar_flow_make_line(btn, junc_x + cd, bus_y, home_x - r, bus_y,     FLOW_COLOR_SOLAR);
-    fw->center    = solar_flow_make_dot(btn, junc_x, bus_y, 0x666666);
-
-    // Solar & Battery labels above (2); others below (0)
-    fw->solar_node   = solar_flow_make_node(btn, solar_x, solar_y, node_sz, FLOW_COLOR_SOLAR,   sf, "Solar",   2);
-    fw->home_node    = solar_flow_make_node(btn, home_x,  bus_y,   node_sz, FLOW_COLOR_HOME,    sf, "Home");
-    fw->battery_node = solar_flow_make_node(btn, bat_x,   bat_y,   node_sz, FLOW_COLOR_BATTERY, sf, "Battery", 2);
-    fw->grid_node    = solar_flow_make_node(btn, grid_x,  bus_y,   node_sz, grid_color,          sf, "Grid");
-
-    lv_obj_move_foreground(fw->center);
-
+    fw->line_top = line(l.line_top, FLOW_COLOR_SOLAR);
+    fw->solar_node = solar_flow_make_node(btn, l.solar.x, l.solar.y, node_sz, FLOW_COLOR_SOLAR, sf, "Solar", 2);
+    fw->home_node  = solar_flow_make_node(btn, l.home.x,  l.home.y,  node_sz, FLOW_COLOR_HOME,  sf, "Home");
   } else {
-    // ── No-battery cross layout ──────────────────────────────────────────────
-    // Solar top-centre, Home right, Grid left. No battery arm.
-    int solar_y = (int)(H * 0.18f) + 10;  // +10px down
-    int bus_y   = cy + 40;                  // Grid/Home bus 40px below centre
-
-    fw->line_top  = solar_flow_make_line(btn, cx, solar_y + r, cx,            bus_y - cd,  FLOW_COLOR_SOLAR);
-    fw->line_left = solar_flow_make_line(btn, grid_x + r, bus_y, cx - cd,     bus_y,       grid_color);
-    fw->line_right= solar_flow_make_line(btn, cx + cd,    bus_y, home_x - r,  bus_y,       FLOW_COLOR_SOLAR);
-    fw->center    = solar_flow_make_dot(btn, cx, bus_y, 0x666666);
-
-    fw->solar_node = solar_flow_make_node(btn, cx,      solar_y, node_sz, FLOW_COLOR_SOLAR, sf, "Solar", 2);
-    fw->home_node  = solar_flow_make_node(btn, home_x,  bus_y,   node_sz, FLOW_COLOR_HOME,  sf, "Home");
-    fw->grid_node  = solar_flow_make_node(btn, grid_x,  bus_y,   node_sz, grid_color,        sf, "Grid");
-
+    //  Battery:  [Solar TL]      [Battery TR]     No battery:     [Solar]
+    //                |                |                              |
+    //            [Grid L] ——[·]—— [Home R]             [Grid] ——[·]—— [Home]
+    fw->line_top   = line(l.line_top, FLOW_COLOR_SOLAR);
+    if (l.battery) fw->line_bot = line(l.line_bot, FLOW_COLOR_BATTERY);
+    fw->line_left  = line(l.line_left, grid_color);
+    fw->line_right = line(l.line_right, FLOW_COLOR_SOLAR);
+    fw->center     = solar_flow_make_dot(btn, l.center.x, l.center.y, espcontrol::solar::FLOW_COLOR_JUNCTION);
+    fw->solar_node = solar_flow_make_node(btn, l.solar.x, l.solar.y, node_sz, FLOW_COLOR_SOLAR, sf, "Solar", 2);
+    fw->home_node  = solar_flow_make_node(btn, l.home.x,  l.home.y,  node_sz, FLOW_COLOR_HOME,  sf, "Home");
+    if (l.battery)
+      fw->battery_node = solar_flow_make_node(btn, l.battery_node.x, l.battery_node.y, node_sz,
+                                              FLOW_COLOR_BATTERY, sf, "Battery", 2);
+    fw->grid_node  = solar_flow_make_node(btn, l.grid_node.x, l.grid_node.y, node_sz, grid_color, sf, "Grid");
     lv_obj_move_foreground(fw->center);
   }
 
@@ -265,26 +228,24 @@ inline void solar_flow_init_widgets(SolarCardCtx *ctx, bool layout_2x2,
 
 // ── Format a value for node display ──────────────────────────────────────────
 
+inline espcontrol::solar::FieldValue solar_flow_field(const SolarField &f) {
+  espcontrol::solar::FieldValue v;
+  v.configured = !f.entity_id.empty();
+  v.available = f.available;
+  v.value = f.value;
+  v.unit = f.unit;
+  return v;
+}
+
 inline std::string solar_flow_fmt(const SolarField &f, bool invert) {
-  if (!f.available || f.value.empty()) return "--";
-  char *ep = nullptr;
-  double v = std::strtod(f.value.c_str(), &ep);
-  if (ep == f.value.c_str()) return f.value;
-  if (invert) v = -v;
-  std::string unit_out;
-  return solar_format_qty(v, f.unit, unit_out) + " " + unit_out;
+  char text[espcontrol::solar::FLOW_TEXT_MAX + 1];
+  espcontrol::solar::flow_text(solar_flow_field(f), invert, text, sizeof(text));
+  return text;
 }
 
 // Parse a SolarField to kW (returns 0 if unavailable/non-numeric)
 inline double solar_flow_to_kw(const SolarField &f, bool invert = false) {
-  if (!f.available || f.value.empty()) return 0.0;
-  char *ep = nullptr;
-  double v = std::strtod(f.value.c_str(), &ep);
-  if (ep == f.value.c_str()) return 0.0;
-  if (invert) v = -v;
-  // Normalise to kW
-  if (f.unit == "W") v /= 1000.0;
-  return v;
+  return espcontrol::solar::to_kw(solar_flow_field(f), invert);
 }
 
 // ── Update a node's value label and arc fill ──────────────────────────────────
@@ -344,40 +305,14 @@ inline void solar_flow_apply_card_face(SolarCardCtx *ctx) {
   lv_obj_set_style_bg_color(ctx->btn, lv_color_hex(ctx->off_color), sel);
   lv_obj_set_style_bg_grad_dir(ctx->btn, LV_GRAD_DIR_NONE, sel);
 
-  // Compute solar kW as the 100% baseline for arc fills
-  double solar_kw = solar_flow_to_kw(ctx->production, false);
-  auto arc_pct = [&](double kw) -> int {
-    if (solar_kw <= 0.001) return 0;
-    double pct = std::fabs(kw) / solar_kw * 100.0;
-    return (int)(pct + 0.5);
-  };
+  espcontrol::solar::Fields fields;
+  solar_fields(ctx, fields);
+  const auto face = espcontrol::solar::compute_flow(fields, ctx->invert_production, ctx->max_power_kw);
 
-  // ── Solar node ──
-  // Arc fill = % of rated max output when max_power is configured;
-  // otherwise a full circle (previous behaviour, preserved when unset).
-  int solar_arc_pct = 100;
-  if (ctx->max_power_kw > 0.001) {
-    double pct = std::fabs(solar_kw) / ctx->max_power_kw * 100.0;
-    solar_arc_pct = (int)(pct + 0.5);
-  }
-  solar_flow_update_node(fw->solar_node,
-    solar_flow_fmt(ctx->production, false), solar_arc_pct);
-
-  // ── Home node ──
-  // Arc fill = % of home's need currently met by production (self-
-  // consumption), not home's share of production — so it reads as "how
-  // self-sufficient is the house right now" rather than clamping to a
-  // meaningless 100% whenever consumption exceeds production.
-  double home_kw = solar_flow_to_kw(ctx->consumption, false);
-  int home_arc_pct = 0;
-  if (std::fabs(home_kw) > 0.001) {
-    double prod_abs = std::fabs(solar_kw);
-    double home_abs = std::fabs(home_kw);
-    double met_kw = prod_abs < home_abs ? prod_abs : home_abs;
-    home_arc_pct = (int)(met_kw / home_abs * 100.0 + 0.5);
-  }
-  solar_flow_update_node(fw->home_node,
-    solar_flow_fmt(ctx->consumption, false), home_arc_pct);
+  // ── Solar node ── % of rated max output when configured, else a full ring.
+  solar_flow_update_node(fw->solar_node, face.solar.text, face.solar.percent);
+  // ── Home node ── share of the home's need met by production.
+  solar_flow_update_node(fw->home_node, face.home.text, face.home.percent);
 
   if (fw->layout_2x2) {
     auto show = [](lv_obj_t *o, bool v) {
@@ -387,56 +322,26 @@ inline void solar_flow_apply_card_face(SolarCardCtx *ctx) {
     };
 
     // ── Battery node ──
-    if (has_battery && fw->battery_node.arc) {
-      double bat_kw = solar_flow_to_kw(ctx->battery, ctx->invert_production);
-      solar_flow_update_node(fw->battery_node,
-        solar_flow_fmt(ctx->battery, ctx->invert_production), arc_pct(bat_kw));
-    }
+    if (has_battery && fw->battery_node.arc)
+      solar_flow_update_node(fw->battery_node, face.battery.text, face.battery.percent);
     show(fw->battery_node.arc,      has_battery);
     show(fw->battery_node.name_lbl, has_battery);
     show(fw->line_bot, has_battery);
 
-    // ── Grid node ──
-    // Single-value display: green export magnitude when exporting, red
-    // import magnitude when importing, nothing when there's no flow.
-    // If both read >0 (sensor glitch), export takes priority.
+    // ── Grid node ── green export or red import magnitude, nothing when idle.
     if (has_grid && fw->grid_node.arc) {
-      double to_kw   = solar_flow_to_kw(ctx->to_grid,   false);
-      double from_kw = solar_flow_to_kw(ctx->from_grid, false);
-      bool exporting = to_kw > 0.0;
-      bool importing = !exporting && from_kw > 0.0;
-
-      // Export % is relative to production (arc_pct's existing baseline);
-      // import % is relative to home's consumption — "what share of the
-      // house's demand is coming from the grid right now".
-      int pct = 0;
-      if (exporting) {
-        pct = arc_pct(to_kw);
-      } else if (importing && std::fabs(home_kw) > 0.001) {
-        pct = (int)(std::fabs(from_kw) / std::fabs(home_kw) * 100.0 + 0.5);
-      }
-      lv_arc_set_value(fw->grid_node.arc, pct > 100 ? 100 : pct);
-
+      lv_arc_set_value(fw->grid_node.arc, face.grid.percent);
       if (fw->grid_node.val_lbl) {
-        std::string val_text;
-        uint32_t val_color = FLOW_COLOR_EXPORT;
-        if (exporting) {
-          val_text  = solar_flow_fmt(ctx->to_grid, false);
-          val_color = FLOW_COLOR_EXPORT;
-        } else if (importing) {
-          val_text  = solar_flow_fmt(ctx->from_grid, false);
-          val_color = FLOW_COLOR_IMPORT;
-        }
-        lv_label_set_text(fw->grid_node.val_lbl, val_text.c_str());
+        lv_label_set_text(fw->grid_node.val_lbl, face.grid.text);
         lv_obj_set_style_text_color(fw->grid_node.val_lbl,
-          lv_color_hex(val_color), LV_PART_MAIN);
+          lv_color_hex(face.grid_text_color), LV_PART_MAIN);
         lv_obj_align(fw->grid_node.val_lbl, LV_ALIGN_CENTER, 0, 0);
       }
       if (fw->grid_node.name_lbl) {
         // Re-center: the label's width changes with the text ("Grid" vs.
         // "To Grid"/"From Grid"), and align_to only positions once at
         // creation — without this it drifts right as the text grows.
-        lv_label_set_text(fw->grid_node.name_lbl, exporting ? "To Grid" : "From Grid");
+        lv_label_set_text(fw->grid_node.name_lbl, face.grid_label);
         lv_obj_align_to(fw->grid_node.name_lbl, fw->grid_node.arc,
           LV_ALIGN_OUT_BOTTOM_MID, 0, 2);
       }
