@@ -8117,6 +8117,150 @@ void on_pattern_profile(const DeviceUiLimits& limits) {
   std::printf("%s: on-state patterns, corrected colours, plain/Back reuse, 1000 bounded navigation cycles\n", limits.device_profile);
 }
 
+// Pixels of the last full refresh close to a colour (RGB565, small tolerance).
+size_t solar_pixels(lv_obj_t* object, uint32_t rgb, lv_area_t* region = nullptr, int tolerance = 1) {
+  lv_area_t area;
+  lv_obj_get_coords(object, &area);
+  if (region) area = *region;
+  const int r = (rgb >> 19) & 0x1F, g = (rgb >> 10) & 0x3F, b = (rgb >> 3) & 0x1F;
+  size_t count = 0;
+  for (int y = std::max<int>(0, area.y1); y <= std::min<int>(479, area.y2); ++y)
+    for (int x = std::max<int>(0, area.x1); x <= std::min<int>(479, area.x2); ++x) {
+      const auto pixel = framebuffer[y * 480 + x];
+      if (std::abs(((pixel >> 11) & 0x1F) - r) <= tolerance && std::abs(((pixel >> 5) & 0x3F) - g) <= 2 * tolerance &&
+          std::abs((pixel & 0x1F) - b) <= tolerance)
+        ++count;
+    }
+  return count;
+}
+template <size_t Slots>
+void solar_paint_profile(const DeviceUiLimits& limits, bool flow, bool surface) {
+  Fixture fixture(limits, std::string(";Ignored;;;;;solar;;m=") + (flow ? "flow" : "live") +
+                              ",p=prod,consumption=sensor.home,b=batt");
+  Arena arena;
+  Subscriptions subscriptions;
+  PageCardDependencies dependencies;
+  PageEntityStateRuntime state(dependencies, arena, subscriptions, {128, 128, 8192});
+  auto* page = lv_obj_create(lv_screen_active());
+  std::array<lv_coord_t, Slots + 1> columns{}, rows{};
+  const auto row_count = (Slots + limits.grid_columns - 1) / limits.grid_columns;
+  for (size_t i = 0; i < limits.grid_columns; ++i) columns[i] = LV_GRID_FR(1);
+  columns[limits.grid_columns] = LV_GRID_TEMPLATE_LAST;
+  for (size_t i = 0; i < row_count; ++i) rows[i] = LV_GRID_FR(1);
+  rows[row_count] = LV_GRID_TEMPLATE_LAST;
+  lv_obj_set_size(page, 480, 480);
+  lv_obj_set_style_bg_color(page, lv_color_black(), LV_PART_MAIN);
+  lv_obj_set_grid_dsc_array(page, columns.data(), rows.data());
+  std::array<PageBasicWidgets, Slots> widgets{};
+  for (auto& w : widgets) {
+    w.button = lv_button_create(page);
+    w.icon = lv_label_create(w.button);
+    w.label = lv_label_create(w.button);
+    w.sensor_container = lv_obj_create(w.button);
+    w.value = lv_label_create(w.sensor_container);
+    w.unit = lv_label_create(w.sensor_container);
+    w.fill = lv_obj_create(w.button);
+    if (surface) w.forecast = lv_obj_create(w.button);
+    // Plain test objects default to a white panel; the firmware's are transparent.
+    lv_obj_set_style_bg_opa(w.sensor_container, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(w.sensor_container, 0, LV_PART_MAIN);
+  }
+  PageBasicTheme theme;
+  Actions<Slots> actions;
+  static size_t taps = 0;
+  taps = 0;
+  {
+    // Without a tap route the card still prepares and stays inert.
+    PageBasicLvglPort<Slots> bare(arena, state, widgets, {limits.slot_count, limits.grid_columns}, theme,
+                                  actions.callbacks());
+    assert(bare.initialize() && bare.prepare(fixture.store, Slots));
+    bare.discard_prepared();
+  }
+  {
+    auto callbacks = actions.callbacks();
+    callbacks.solar = [](void*, PageBindingToken) { ++taps; };
+    PageBasicLvglPort<Slots> port(arena, state, widgets, {limits.slot_count, limits.grid_columns}, theme,
+                                  callbacks);
+    assert(port.initialize());
+    PageRendererRuntime<Slots> renderer(limits, arena, port);
+    actions.renderer = &renderer;
+    PageRuntimeResourcesGroup<2> resources({&renderer, &state});
+    PageStoreRuntime publication(limits, arena, 32768, &resources);
+    assert(publication.prepare(PANEL_CONFIG_DOCUMENT_VERSION, fixture.document.data(), fixture.size));
+    assert(publication.activate_prepared(0, PANEL_CONFIG_DOCUMENT_VERSION, fixture.document.data(),
+                                         fixture.size));
+    renderer.update_visible();
+    lv_obj_update_layout(page);
+    const auto& w = widgets[0];
+    const auto text = [](lv_obj_t* label) { return std::string(lv_label_get_text(label)); };
+    const auto color = [](lv_obj_t* label) {
+      return lv_color_to_u32(lv_obj_get_style_text_color(label, LV_PART_MAIN)) & 0xFFFFFF;
+    };
+    const bool diagram = flow && surface;
+    assert(lv_obj_has_flag(w.button, LV_OBJ_FLAG_CLICKABLE));
+    if (surface) assert(!lv_obj_has_flag(w.forecast, LV_OBJ_FLAG_HIDDEN));
+    if (diagram) {
+      assert(lv_obj_has_flag(w.sensor_container, LV_OBJ_FLAG_HIDDEN) && lv_obj_has_flag(w.label, LV_OBJ_FLAG_HIDDEN) &&
+             lv_obj_has_flag(w.icon, LV_OBJ_FLAG_HIDDEN));
+    } else {
+      // No state yet: "--" under the placeholder label; the card label is ignored.
+      assert(text(w.value) == "--" && text(w.label) == "Solar" && text(w.unit).empty());
+      assert(!lv_obj_has_flag(w.sensor_container, LV_OBJ_FLAG_HIDDEN) && lv_obj_has_flag(w.icon, LV_OBJ_FLAG_HIDDEN));
+    }
+    lv_area_t button;
+    lv_obj_get_coords(w.button, &button);
+    lv_area_t corner{button.x2 - 40, button.y1, button.x2, button.y1 + 30};
+    lv_refr_now(lv_display_get_default());
+    if (!flow && surface) assert(solar_pixels(w.button, 0xFFFFFF, &corner) == 0);
+    // Production, then consumption above it: green surplus, then red import.
+    subscriptions.send("sensor.prod", "unit_of_measurement", "W");
+    subscriptions.send("sensor.prod", "", "2400");
+    renderer.update_visible();
+    if (!diagram) {
+      assert(text(w.value) == "2400" && text(w.unit) == "W" && text(w.label) == "Live");
+      assert(color(w.value) == solar::HERO_POSITIVE_COLOR);
+    }
+    subscriptions.send("sensor.home", "unit_of_measurement", "W");
+    subscriptions.send("sensor.home", "", "3400");
+    subscriptions.send("sensor.batt", "unit_of_measurement", "%");
+    subscriptions.send("sensor.batt", "", "85");
+    renderer.update_visible();
+    lv_obj_update_layout(page);
+    if (!diagram) {
+      assert(text(w.value) == "-1000" && color(w.value) == solar::HERO_NEGATIVE_COLOR);
+      assert(color(w.label) == theme.text);
+    }
+    lv_refr_now(lv_display_get_default());
+    if (diagram) {
+      // The rings and their values: Solar full (no max power), Home partly met.
+      assert(solar_pixels(w.button, solar::FLOW_COLOR_SOLAR) > 50);
+      assert(solar_pixels(w.button, solar::FLOW_COLOR_HOME) > 50);
+      assert(solar_pixels(w.button, solar::darken(solar::FLOW_COLOR_HOME, 55)) > 10);
+    } else if (surface) {
+      // Battery corner (top right) and the accent glyph (bottom right).
+      assert(solar_pixels(w.button, 0xFFFFFF, &corner) > 0);
+      lv_area_t glyph{button.x2 - 40, button.y2 - 40, button.x2, button.y2};
+      assert(solar_pixels(w.button, theme.active, &glyph, 6) > 0);
+    }
+    // Tapping opens the panel route.
+    click(w.button);
+    assert(taps == 1 && actions.commands == 0 && actions.toggles == 0);
+    // Steady state allocates nothing, drawing included.
+    const auto cpp = cpp_allocations, reserved = arena.allocations;
+    for (int n = 0; n < 50; ++n) {
+      subscriptions.send("sensor.prod", "", n % 2 ? "2500" : "2600");
+      renderer.update_visible();
+      lv_refr_now(lv_display_get_default());
+    }
+    assert(cpp_allocations == cpp && arena.allocations == reserved);
+    renderer.retire_active();
+    state.retire_active();
+    std::printf("%s: Solar card (%s%s) face, paint and taps\n", limits.device_profile, flow ? "flow" : "live",
+                surface ? "" : ", no draw surface");
+  }
+  assert(arena.live == 0);
+  lv_obj_delete(page);
+}
 int main() {
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
   lv_init();
@@ -8139,6 +8283,14 @@ int main() {
     const char* filter = std::getenv("ESPCONTROL_TEST_DEVICE");
     if (filter && std::strcmp(filter, limits.device_profile) != 0) continue;
     const char* family = std::getenv("ESPCONTROL_TEST_FAMILY");
+    if (!family || std::strcmp(family, "solar") == 0) {
+      if (limits.slot_count == 9) {
+        solar_paint_profile<9>(limits, false, true);
+        solar_paint_profile<9>(limits, true, true);
+        solar_paint_profile<9>(limits, true, false);
+      }
+      if (family) continue;
+    }
     if (!family || std::strcmp(family, "ha_calendar") == 0) {
       if (limits.slot_count == 9) {
         setenv("TZ", "UTC0", 1);
