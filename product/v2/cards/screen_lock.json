@@ -1,0 +1,24 @@
+{
+  "label": "Screen Lock",
+  "allowInSubpage": true,
+  "domains": [],
+  "options": [
+    {"name": "show_status", "label": "Show Status", "kind": "flag", "omitDefault": true},
+    {"name": "screensaver_on_lock", "label": "Screensaver on lock", "kind": "flag", "omitDefault": true}
+  ],
+  "normalization": {
+    "fields": {
+      "entity": { "policy": "clear" }, "label": { "policy": "clear" },
+      "icon": { "policy": "default", "value": "Lock" },
+      "icon_on": { "policy": "default", "value": "Lock Open" },
+      "sensor": { "policy": "clear" }, "unit": { "policy": "clear" },
+      "type": { "policy": "default", "value": "screen_lock" },
+      "precision": { "policy": "clear" }, "options": { "policy": "keep" }
+    },
+    "unknownOptions": "drop", "canonicalOptionOrder": ["screensaver_on_lock", "show_status"]
+  },
+  "default": {
+    "entity": "", "label": "", "icon": "Lock", "icon_on": "Lock Open",
+    "sensor": "", "unit": "", "type": "screen_lock", "precision": "", "options": ""
+  }
+}

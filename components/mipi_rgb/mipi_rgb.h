@@ -1,9 +1,18 @@
 #pragma once
 
+#include "esphome/core/version.h"
+
 #if defined(USE_ESP32_VARIANT_ESP32S3) || defined(USE_ESP32_VARIANT_ESP32P4)
 #include "esphome/core/gpio.h"
 #include "esphome/components/display/display.h"
 #include "esp_lcd_panel_ops.h"
+#ifdef USE_MIPI_RGB_DOUBLE_BUFFER
+#include "esp_lcd_panel_rgb.h"
+#include "frame_buffer_pair.h"
+#include "esphome/core/helpers.h"
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#endif
 #ifdef USE_SPI
 #include "esphome/components/spi/spi.h"
 #endif
@@ -28,11 +37,27 @@ class MipiRgb : public display::Display {
   void loop() override;
   void update() override;
   void fill(Color color) override;
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 11, 0)
+  void draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr,
+                            display::ColorBitness bitness, bool big_endian, int x_offset, int y_offset, int x_pad) override;
+#else
   void draw_pixels_at(int x_start, int y_start, int w, int h, const uint8_t *ptr, display::ColorOrder order,
                       display::ColorBitness bitness, bool big_endian, int x_offset, int y_offset, int x_pad) override;
+#endif
   void write_to_display_(int x_start, int y_start, int w, int h, const uint8_t *ptr, int x_offset, int y_offset,
-                         int x_pad);
+                         int x_pad, bool pre_rotated = false);
   bool check_buffer_();
+#ifdef USE_MIPI_RGB_DOUBLE_BUFFER
+  void set_double_buffered(bool enabled) { this->double_buffered_ = enabled; }
+  void screensaver_photo_ready(bool cached, bool animated, bool crossfade, uint16_t duration_ms = 1000);
+  void reset_screensaver_photo();
+  void begin_frame();
+  void end_frame();
+#ifdef ESPCONTROL_S3_SCREEN_CAPTURE
+  // Call on the application loop, where the front buffer is presented.
+  bool copy_presented_frame(uint8_t *output, size_t size) const;
+#endif
+#endif
 
   display::ColorOrder get_color_mode() { return this->color_mode_; }
   void set_color_mode(display::ColorOrder color_mode) { this->color_mode_ = color_mode; }
@@ -46,6 +71,7 @@ class MipiRgb : public display::Display {
   void set_reset_pin(GPIOPin *reset_pin) { this->reset_pin_ = reset_pin; }
   void set_width(uint16_t width) { this->width_ = width; }
   void set_pclk_frequency(uint32_t pclk_frequency) { this->pclk_frequency_ = pclk_frequency; }
+  void set_bounce_buffer_rows(uint16_t rows) { this->bounce_buffer_rows_ = rows; }
   void set_pclk_inverted(bool inverted) { this->pclk_inverted_ = inverted; }
   void set_model(const char *model) { this->model_ = model; }
   int get_width() override;
@@ -68,6 +94,43 @@ class MipiRgb : public display::Display {
  protected:
   void setup_enables_();
   void common_setup_();
+  bool apply_panel_rotation_(display::DisplayRotation rotation);
+#ifdef USE_MIPI_RGB_DOUBLE_BUFFER
+  static esp_err_t configure_frame_buffers_(esp_lcd_panel_handle_t panel, void *context);
+  static bool IRAM_ATTR frame_complete_(esp_lcd_panel_handle_t panel,
+                                       const esp_lcd_rgb_panel_event_data_t *event, void *context);
+  struct FrameSubmission {
+    MipiRgb *display;
+    const uint16_t *pixels;
+    esp_err_t result{ESP_FAIL};
+  };
+  static void submit_frame_(void *context);
+  uint32_t frame_completion_timeout_ms_() const;
+  uint32_t frame_isr_core_{0};
+  bool double_buffered_{false};
+  bool frame_active_{false};
+#ifdef ESPCONTROL_S3_SCREEN_CAPTURE
+  bool frame_presented_{false};
+#endif
+  FrameBufferPair frames_;
+  void present_frame_();
+  void start_photo_fade_();
+  void draw_photo_fade_();
+  void release_photo_fade_();
+  bool still_photo_visible_{false};
+  uint16_t pending_photo_duration_ms_{0};
+  uint16_t photo_duration_ms_{0};
+  uint16_t *photo_from_{nullptr};
+  uint16_t *photo_to_{nullptr};
+  FrameBufferPair photo_target_;  // LVGL draws clock/metadata changes into the destination snapshot.
+  uint32_t photo_started_{0}, photo_last_present_{0}, photo_max_gap_{0}, photo_frames_{0};
+  HighFrequencyLoopRequester photo_loop_;
+
+  StaticSemaphore_t frame_done_storage_{};
+  SemaphoreHandle_t frame_done_{nullptr};
+#endif
+  display::DisplayRotation panel_rotation_{display::DISPLAY_ROTATION_0_DEGREES};
+  bool panel_rotation_valid_{false};
   InternalGPIOPin *de_pin_{nullptr};
   InternalGPIOPin *pclk_pin_{nullptr};
   InternalGPIOPin *hsync_pin_{nullptr};
@@ -81,6 +144,7 @@ class MipiRgb : public display::Display {
   uint16_t vsync_back_porch_ = 10;
   uint16_t vsync_front_porch_ = 10;
   uint32_t pclk_frequency_ = 16 * 1000 * 1000;
+  uint16_t bounce_buffer_rows_{20};
   bool pclk_inverted_{true};
   const char *model_{"Unknown"};
   bool invert_colors_{};

@@ -17,6 +17,7 @@ TESTING_HEADING = "Testing"
 STATUS_HEADING = "PR status"
 ISSUE_HEADING = "Issue handling"
 ISSUE_CONFIRMATION = "Do not close related issues until the user confirms the fix works"
+MANUAL_TESTING_WAIVED = "Ready to merge with manual testing waived by the repository owner."
 REQUIRED_BODY_HEADINGS = (DOCS_HEADING, TESTING_HEADING, STATUS_HEADING, ISSUE_HEADING)
 TEMPLATE_CHECKLIST_ITEMS = (
     "Updated public docs or release-facing notes",
@@ -26,7 +27,14 @@ TEMPLATE_CHECKLIST_ITEMS = (
     "Device testing is required before merge",
     "Device testing is not required",
     "Ready to merge after user confirmation",
+    MANUAL_TESTING_WAIVED,
     ISSUE_CONFIRMATION,
+)
+AFFECTED_DEVICES = re.compile(
+    r"^ {0,3}(?:[-*+] +)?(?:\*\*)?"
+    r"Affected (?:displays?(?:/devices?)?|devices?)(?:, if applicable)?"
+    r"(?:\*\*)?:(?:\*\*)?[ \t]*(?P<inline>[^\r\n]*)",
+    re.IGNORECASE | re.MULTILINE,
 )
 
 
@@ -55,10 +63,8 @@ def has_heading(text: str, heading: str) -> bool:
 
 def uses_pr_template(body: str) -> bool:
     heading_count = sum(has_heading(body, heading) for heading in REQUIRED_BODY_HEADINGS)
-    if heading_count == len(REQUIRED_BODY_HEADINGS):
-        return True
-
-    if heading_count >= 2:
+    # Free-form descriptions can also have Documentation decision and Testing sections.
+    if heading_count >= 2 and any(has_heading(body, heading) for heading in (STATUS_HEADING, ISSUE_HEADING)):
         return True
 
     template_checklist_count = sum(
@@ -70,13 +76,21 @@ def uses_pr_template(body: str) -> bool:
 
 
 def docs_notes(section: str) -> str:
-    match = re.search(r"^Docs notes:\s*$", section, re.MULTILINE)
-    if not match:
-        return ""
+    notes = re.sub(r"^ {0,3}- \[[ xX]\][^\r\n]*", "", section, flags=re.MULTILINE)
+    notes = re.sub(r"^ {0,3}Docs notes:[ \t]*", "", notes, flags=re.MULTILINE)
+    return notes_body(notes)
 
-    notes = section[match.end() :].strip()
-    notes = re.sub(r"^\s*-\s*$", "", notes, flags=re.MULTILINE).strip()
-    return notes
+
+def has_affected_device(testing: str) -> bool:
+    match = AFFECTED_DEVICES.search(testing)
+    if not match:
+        return False
+
+    if notes_body(match["inline"]):
+        return True
+
+    details = testing[match.end() :].lstrip()
+    return bool(re.match(r"[-*+][ \t]+(?!\[[ xX]\])\S", details))
 
 
 def notes_body(section: str) -> str:
@@ -105,6 +119,7 @@ def assert_template_ready() -> None:
     status = section_text(text, STATUS_HEADING)
     status_items = re.findall(r"^\s*- \[[ xX]\] +(.+)$", status, re.MULTILINE)
     assert len(status_items) >= 5, "PR template must include a clear PR status checklist."
+    assert MANUAL_TESTING_WAIVED in status_items, "PR template must include a manual testing waiver status."
 
     issue = section_text(text, ISSUE_HEADING)
     issue_items = re.findall(r"^\s*- \[[ xX]\] +(.+)$", issue, re.MULTILINE)
@@ -131,7 +146,7 @@ def assert_pr_body_ready(body: str) -> None:
     selected_text = selected[0].lower()
     if "no docs needed" in selected_text or "follow-up" in selected_text:
         assert docs_notes(section), (
-            "Add a short Docs notes explanation when docs were not updated or are "
+            "Add a short explanation under Documentation decision when docs were not updated or are "
             "planned as a follow-up."
         )
 
@@ -148,10 +163,9 @@ def assert_pr_body_ready(body: str) -> None:
     assert len(testing_choices) == 1, "Choose exactly one device testing requirement."
 
     if "device testing is required" in testing_choices[0].lower():
-        assert "Affected display/device" in testing, "PR body is missing the affected device prompt."
-        after_prompt = testing.split("Affected display/device", 1)[1]
-        assert re.search(r"^\s*-\s+\S+", after_prompt, re.MULTILINE), (
-            "Name the affected display/device when device testing is required."
+        assert has_affected_device(testing), (
+            "Name the affected display/device under Testing, for example "
+            "'Affected devices: 7-inch Guition JC1060P470'."
         )
     else:
         testing_notes = section_text(body, "Notes for testing")
@@ -222,11 +236,27 @@ Affected display/device, if applicable:
 - [x] Do not close related issues until the user confirms the fix works.
 """
     assert_pr_body_ready(valid)
+    waived = valid.replace("- [x] Ready for device test.", f"- [x] {MANUAL_TESTING_WAIVED}")
+    assert_pr_body_ready(waived)
 
     no_docs = valid.replace("- [x] Updated", "- [ ] Updated")
     no_docs = no_docs.replace("- [ ] No docs needed", "- [x] No docs needed")
     no_docs = no_docs.replace("- Updated docs/features/example.md.", "- Internal script-only change.")
     assert_pr_body_ready(no_docs)
+    assert_pr_body_ready(no_docs.replace("Docs notes:\n\n- ", ""))
+    assert_pr_body_ready(no_docs.replace("Docs notes:\n\n- ", "Docs notes: "))
+
+    device_prompt = "Affected display/device, if applicable:\n\n- Guition JC1060P470"
+    assert_pr_body_ready(valid.replace(device_prompt, "**Affected devices:** Guition JC1060P470"))
+    assert_pr_body_ready(valid.replace(device_prompt, "Affected display:\n\n- Guition JC1060P470"))
+
+    for device_field in ("", "Affected devices:\n\n-", "Affected devices:\n\n- [x] Local checks passed."):
+        try:
+            assert_pr_body_ready(valid.replace(device_prompt, device_field))
+        except AssertionError as error:
+            assert str(error).startswith("Name the affected display/device under Testing")
+        else:
+            raise AssertionError("self-test expected missing affected device to fail")
 
     missing_choice = valid.replace("- [x] Updated", "- [ ] Updated")
     try:
@@ -297,6 +327,16 @@ Documentation-only wording change.
 - [x] Device testing is not required because this only changes docs.
 """
     assert_pr_body_ready(freeform_with_template_checkbox)
+
+    freeform_docs_decision = """## Documentation decision
+
+This restores existing behavior and needs no configuration changes.
+
+## Testing
+
+- [x] Camera runtime tests passed.
+"""
+    assert_pr_body_ready(freeform_docs_decision)
 
     partial_template = valid.replace("## PR status", "## Next steps")
     try:

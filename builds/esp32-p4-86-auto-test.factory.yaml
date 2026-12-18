@@ -1,0 +1,7 @@
+# Explicit test target outside the release matrix.
+packages:
+  factory: !include esp32-p4-86.factory.yaml
+
+substitutions:
+  firmware_version: "dev-p4-86-auto"
+  disable_updates: "true"

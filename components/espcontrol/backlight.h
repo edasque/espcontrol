@@ -17,6 +17,9 @@
 #include <algorithm>
 #include "esphome/components/lvgl/lvgl_esphome.h"
 #include "clock_bar.h"
+#include "backlight_fade.h"
+#include "photo_metadata.h"
+#include "display_mode_controller.h"
 #include "sun_calc.h"
 #include "temperature_unit.h"
 
@@ -46,8 +49,8 @@ inline void backlight_close_modals_for_display_takeover() {
 struct SunCalcResult {
   int rise_h, rise_m, set_h, set_m;
   bool valid;
-  char sunrise_str[16];
-  char sunset_str[16];
+  char sunrise_str[32];
+  char sunset_str[32];
 };
 
 inline SunCalcResult recalc_sunrise_sunset(
@@ -138,12 +141,32 @@ inline bool parse_time_of_day(const std::string &value, int &hour, int &minute) 
   return true;
 }
 
+inline bool brightness_mode_manual(const std::string &mode) {
+  return mode == "Manual" || mode == "manual";
+}
+
+inline bool brightness_mode_uses_fixed_times(const std::string &mode) {
+  return mode == "Fixed times" || mode == "fixed_times" || mode == "fixed";
+}
+
+inline bool brightness_mode_uses_sun(const std::string &mode) {
+  return !brightness_mode_manual(mode) && !brightness_mode_uses_fixed_times(mode);
+}
+
+inline std::string normalize_brightness_mode(const std::string &mode) {
+  if (brightness_mode_manual(mode)) return "Manual";
+  if (brightness_mode_uses_fixed_times(mode)) return "Fixed times";
+  return "Sunrise and sunset";
+}
+
 inline bool brightness_schedule_times(
-    bool automatic_times_enabled,
+    const std::string &brightness_mode,
     bool sunrise_valid, int sunrise_h, int sunrise_m, int sunset_h, int sunset_m,
     const std::string &manual_dawn, const std::string &manual_dusk,
     int &rise_h, int &rise_m, int &set_h, int &set_m) {
-  if (automatic_times_enabled) {
+  if (brightness_mode_manual(brightness_mode)) return false;
+
+  if (brightness_mode_uses_sun(brightness_mode)) {
     rise_h = sunrise_h;
     rise_m = sunrise_m;
     set_h = sunset_h;
@@ -162,6 +185,28 @@ inline bool brightness_schedule_times(
   set_h = dusk_h;
   set_m = dusk_m;
   return dawn_valid && dusk_valid;
+}
+
+inline bool brightness_schedule_times(
+    const char *brightness_mode,
+    bool sunrise_valid, int sunrise_h, int sunrise_m, int sunset_h, int sunset_m,
+    const std::string &manual_dawn, const std::string &manual_dusk,
+    int &rise_h, int &rise_m, int &set_h, int &set_m) {
+  return brightness_schedule_times(
+      std::string(brightness_mode ? brightness_mode : ""),
+      sunrise_valid, sunrise_h, sunrise_m, sunset_h, sunset_m,
+      manual_dawn, manual_dusk, rise_h, rise_m, set_h, set_m);
+}
+
+inline bool brightness_schedule_times(
+    bool automatic_times_enabled,
+    bool sunrise_valid, int sunrise_h, int sunrise_m, int sunset_h, int sunset_m,
+    const std::string &manual_dawn, const std::string &manual_dusk,
+    int &rise_h, int &rise_m, int &set_h, int &set_m) {
+  return brightness_schedule_times(
+      std::string(automatic_times_enabled ? "Sunrise and sunset" : "Fixed times"),
+      sunrise_valid, sunrise_h, sunrise_m, sunset_h, sunset_m,
+      manual_dawn, manual_dusk, rise_h, rise_m, set_h, set_m);
 }
 
 // ── Screen schedule helpers ───────────────────────────────────────────
@@ -190,6 +235,12 @@ inline bool screen_schedule_sensor_trigger(const std::string &trigger) {
   return trigger == "Sensor" || trigger == "sensor";
 }
 
+inline bool screen_schedule_sensor_activation_on(
+    const std::string &activation) {
+  return activation == "Sensor On" || activation == "sensor_on" ||
+         activation == "On" || activation == "on";
+}
+
 inline bool screen_schedule_disabled_trigger(const std::string &trigger) {
   return trigger == "Disabled" || trigger == "disabled" || trigger == "Off" ||
          trigger == "off";
@@ -212,9 +263,15 @@ inline bool screen_schedule_night_active(const std::string &trigger,
                                          bool time_valid,
                                          int now_h,
                                          int on_hour,
-                                         int off_hour) {
+                                         int off_hour,
+                                         const std::string &sensor_activation =
+                                             "Sensor Off") {
   if (!enabled || screen_schedule_disabled_trigger(trigger)) return false;
-  if (screen_schedule_sensor_trigger(trigger)) return !presence_detected;
+  if (screen_schedule_sensor_trigger(trigger)) {
+    return screen_schedule_sensor_activation_on(sensor_activation)
+               ? presence_detected
+               : !presence_detected;
+  }
   if (!time_valid) return false;
   return !screen_schedule_in_window(now_h, on_hour, off_hour);
 }
@@ -225,9 +282,15 @@ inline bool screen_schedule_normal_active(const std::string &trigger,
                                           bool time_valid,
                                           int now_h,
                                           int on_hour,
-                                          int off_hour) {
+                                          int off_hour,
+                                          const std::string &sensor_activation =
+                                              "Sensor Off") {
   if (!enabled || screen_schedule_disabled_trigger(trigger)) return false;
-  if (screen_schedule_sensor_trigger(trigger)) return presence_detected;
+  if (screen_schedule_sensor_trigger(trigger)) {
+    return screen_schedule_sensor_activation_on(sensor_activation)
+               ? !presence_detected
+               : presence_detected;
+  }
   if (!time_valid) return false;
   return screen_schedule_in_window(now_h, on_hour, off_hour);
 }
@@ -238,10 +301,13 @@ inline bool screen_schedule_blocks_cover_art(const std::string &trigger,
                                              bool time_valid,
                                              int now_h,
                                              int on_hour,
-                                             int off_hour) {
+                                             int off_hour,
+                                             const std::string &sensor_activation =
+                                                 "Sensor Off") {
   return screen_schedule_waiting_for_time(trigger, enabled, time_valid) ||
          screen_schedule_night_active(trigger, enabled, presence_detected,
-                                      time_valid, now_h, on_hour, off_hour);
+                                      time_valid, now_h, on_hour, off_hour,
+                                      sensor_activation);
 }
 
 // ── Screensaver action helpers ────────────────────────────────────────
@@ -250,9 +316,17 @@ inline bool screensaver_action_clock_mode(const std::string &action) {
   return action == "Clock" || action == "clock";
 }
 
+inline bool screensaver_action_sensor_value_mode(const std::string &action) {
+  return action == "Sensor Value" || action == "sensor_value";
+}
+
 inline bool screensaver_action_dimmed_mode(const std::string &action) {
   return action == "Screen Dimmed" || action == "screen_dimmed" ||
          action == "Dimmed" || action == "dimmed" || action == "dim";
+}
+
+inline bool screensaver_action_camera_mode(const std::string &action) {
+  return action == "Camera" || action == "camera";
 }
 
 // ── Screensaver layout helpers ──────────────────────────────────────
@@ -290,7 +364,7 @@ inline void apply_clock_screensaver_text_color(lv_obj_t *label,
 }
 
 inline void position_clock_screensaver_label(lv_obj_t *overlay, lv_obj_t *label,
-                                             int minute) {
+                                             int minute, lv_obj_t *date_label = nullptr) {
   if (!label) return;
   if (!overlay) overlay = lv_obj_get_parent(label);
   screensaver_fill_screen(overlay);
@@ -309,8 +383,78 @@ inline void position_clock_screensaver_label(lv_obj_t *overlay, lv_obj_t *label,
   lv_coord_t h = lv_obj_get_height(label);
   int ox = (minute * 7) % 61 - 30;
   int oy = (minute * 13) % 41 - 20;
-  lv_obj_set_pos(label, screen_w / 2 + ox - w / 2,
-                 screen_h / 2 + oy - h / 2);
+  if (!date_label) {
+    lv_obj_set_pos(label, screen_w / 2 + ox - w / 2,
+                   screen_h / 2 + oy - h / 2);
+    return;
+  }
+
+  // Center and drift the clock/date as one block, keeping both on screen.
+  lv_obj_set_width(date_label, LV_SIZE_CONTENT);
+  lv_obj_update_layout(date_label);
+  const lv_coord_t date_w = lv_obj_get_width(date_label);
+  const lv_coord_t date_h = lv_obj_get_height(date_label);
+  const lv_coord_t gap = std::max<lv_coord_t>(4, date_h / 3);
+  const lv_coord_t block_w = std::max(w, date_w);
+  const lv_coord_t block_h = h + gap + date_h;
+  const lv_coord_t left = std::max<lv_coord_t>(0, std::min<lv_coord_t>(
+      screen_w - block_w, (screen_w - block_w) / 2 + ox));
+  const lv_coord_t top = std::max<lv_coord_t>(0, std::min<lv_coord_t>(
+      screen_h - block_h, (screen_h - block_h) / 2 + oy));
+  lv_obj_set_pos(label, left + (block_w - w) / 2, top);
+  lv_obj_set_pos(date_label, left + (block_w - date_w) / 2, top + h + gap);
+}
+
+inline void position_clock_image_overlay(lv_obj_t *overlay, lv_obj_t *shadow,
+                                         lv_obj_t *label, lv_obj_t *metadata,
+                                         lv_obj_t *metadata_shadow,
+                                         bool clock_visible, bool metadata_visible) {
+  if (!overlay || !shadow || !label) return;
+  screensaver_fill_screen(overlay);
+  lv_obj_update_layout(overlay);
+
+  lv_coord_t screen_w = lv_obj_get_width(overlay);
+  lv_coord_t screen_h = lv_obj_get_height(overlay);
+  lv_disp_t *disp = lv_disp_get_default();
+  if (screen_w <= 0 && disp) screen_w = lv_disp_get_hor_res(disp);
+  if (screen_h <= 0 && disp) screen_h = lv_disp_get_ver_res(disp);
+  if (screen_w <= 0) screen_w = 480;
+  if (screen_h <= 0) screen_h = 480;
+
+  lv_obj_update_layout(label);
+  const auto initial = espcontrol::photo_overlay_layout(
+      screen_w, screen_h, lv_obj_get_width(label), lv_obj_get_height(label),
+      0, clock_visible);
+  lv_coord_t metadata_height = 0;
+  if (metadata_visible) {
+    // Wrap up to three lines; long sensor values are clipped with an ellipsis.
+    const auto *font = lv_obj_get_style_text_font(metadata, LV_PART_MAIN);
+    const int max_height = 3 * lv_font_get_line_height(font) +
+                           2 * lv_obj_get_style_text_line_space(metadata, LV_PART_MAIN);
+    lv_obj_set_width(metadata, initial.metadata_width);
+    lv_obj_set_height(metadata, LV_SIZE_CONTENT);
+    lv_obj_set_style_text_align(metadata, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_update_layout(metadata);
+    metadata_height = std::min<int>(lv_obj_get_height(metadata), max_height);
+    lv_obj_set_height(metadata, metadata_height);
+    lv_obj_set_size(metadata_shadow, initial.metadata_width, metadata_height);
+    lv_obj_set_style_text_align(metadata_shadow, LV_TEXT_ALIGN_RIGHT, 0);
+  }
+  const auto layout = espcontrol::photo_overlay_layout(
+      screen_w, screen_h, lv_obj_get_width(label), lv_obj_get_height(label),
+      metadata_height, clock_visible);
+  constexpr lv_coord_t shadow_offset_x = 1;
+  constexpr lv_coord_t shadow_offset_y = 2;
+  const lv_coord_t x = layout.margin;
+  const lv_coord_t y = layout.clock_y;
+  // Give the large clock shadow one extra pixel of separation on each axis.
+  lv_obj_set_pos(shadow, x + shadow_offset_x + 1, y + shadow_offset_y + 1);
+  lv_obj_set_pos(label, x, y);
+  if (metadata_visible) {
+    lv_obj_set_pos(metadata, layout.metadata_x, layout.metadata_y);
+    lv_obj_set_pos(metadata_shadow, layout.metadata_x + shadow_offset_x,
+                   layout.metadata_y + shadow_offset_y);
+  }
 }
 
 // ── Firmware update interval ─────────────────────────────────────────

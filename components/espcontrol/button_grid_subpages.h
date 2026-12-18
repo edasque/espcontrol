@@ -1,5 +1,11 @@
 #pragma once
 
+#ifndef ESPCONTROL_SUBPAGE_PARSER_ONLY
+#include "lvgl_object_flags.h"
+#endif
+
+#include "button_grid_order_parser.h"
+
 // Internal implementation detail for button_grid.h. Include button_grid.h from device YAML.
 
 // ── Subpage helpers ───────────────────────────────────────────────────
@@ -12,10 +18,19 @@ struct SubpageBtn {
   std::string icon_on;
   std::string sensor;     // sensor entity, cover/internal mode, or action name
   std::string unit;
-  std::string type;       // button type: "" (toggle), action, sensor, door_window, presence, calendar, timezone, weather_forecast, slider, light_brightness, light_switch, fan_*, cover, garage, gate, lock, alarm, alarm_action, media, push, webhook, todo, internal, subpage
+  std::string type;       // button type: "" (toggle), action, sensor, door_window, presence, calendar, timezone, weather_forecast, slider, light_brightness, light_switch, fan_*, cover, garage, gate, lock, alarm, alarm_action, media, push, webhook, internal, subpage
   std::string precision;  // decimal places for sensor display; "text" = text sensor mode
   std::string options;    // comma-delimited card options
 };
+
+inline bool subpage_btn_same_definition(const SubpageBtn &left,
+                                        const SubpageBtn &right) {
+  return left.entity == right.entity && left.label == right.label &&
+         left.icon == right.icon && left.icon_on == right.icon_on &&
+         left.sensor == right.sensor && left.unit == right.unit &&
+         left.type == right.type && left.precision == right.precision &&
+         left.options == right.options;
+}
 
 inline std::vector<std::string> split_subpage_fields(const std::string &value, char delim) {
   std::vector<std::string> out;
@@ -42,6 +57,10 @@ inline std::string decode_compact_subpage_field(const std::string &value, size_t
 }
 
 inline SubpageBtn normalize_subpage_btn(SubpageBtn b) {
+  // Shared options must survive the card-specific option cleanup below.
+  const auto original_options = b.options;
+  const std::string card_colors = card_color_options_normalized(b.options);
+  b.options = options_without_card_colors(b.options);
   if (brightness_slider_type(b.type) && !b.sensor.empty()) b.sensor.clear();
   if (fan_card_type(b.type)) {
     b.sensor.clear();
@@ -60,7 +79,7 @@ inline SubpageBtn normalize_subpage_btn(SubpageBtn b) {
     b.precision = "tomorrow";
     if (b.label == "Weather") b.label.clear();
   }
-  if (b.type == "weather" && !card_runtime_weather_forecast_precision(b.precision)) {
+  if (b.type == "weather" && b.precision != "wind" && b.precision != "rainfall" && !weather_metric_mode(b.precision) && !card_runtime_weather_forecast_precision(b.precision)) {
     b.precision.clear();
   }
   if (b.type == "media") {
@@ -72,22 +91,26 @@ inline SubpageBtn normalize_subpage_btn(SubpageBtn b) {
     } else if (b.sensor != "play_pause" && b.sensor != "previous" &&
                b.sensor != "next" && b.sensor != "volume" &&
                b.sensor != "position" && b.sensor != "now_playing" &&
-               b.sensor != "control_modal" && b.sensor != "playlist") {
+               b.sensor != "cover_art" &&
+               b.sensor != "control_modal" && b.sensor != "speaker_group" &&
+               b.sensor != "playlist") {
       b.sensor = "play_pause";
     }
-    if (b.sensor == "previous" && b.label == "Skip Previous") b.label = "Previous";
-    if (b.sensor == "next" && b.label == "Skip Next") b.label = "Next";
+    if (b.sensor == "previous" && b.label == "Skip Previous") b.label = espcontrol_i18n("Previous");
+    if (b.sensor == "next" && b.label == "Skip Next") b.label = espcontrol_i18n("Next");
     if (b.sensor == "volume") {
-      if (b.label.empty() || b.label == "Media") b.label = "Volume";
+      if (b.label.empty() || b.label == "Media") b.label = espcontrol_i18n("Volume");
       b.icon = "Auto";
     }
     if (b.sensor == "playlist") {
-      if (b.label.empty() || b.label == "Media") b.label = "Playlist";
+      if (b.label.empty() || b.label == "Media") b.label = espcontrol_i18n("Playlist");
       if (b.icon.empty() || b.icon == "Auto") b.icon = "Music";
     }
-    if (b.sensor == "position" && (b.label.empty() || b.label == "Track")) b.label = "Position";
+    if (b.sensor == "position" && (b.label.empty() || b.label == "Track")) b.label = espcontrol_i18n("Position");
     if (b.sensor == "now_playing") {
       b.precision = (b.precision == "progress" || b.precision == "play_pause") ? b.precision : "";
+    } else if (b.sensor == "cover_art") {
+      b.precision.clear();
     } else if ((b.sensor == "play_pause" || b.sensor == "position") && b.precision == "state") {
       b.precision = "state";
     } else {
@@ -134,10 +157,12 @@ inline SubpageBtn normalize_subpage_btn(SubpageBtn b) {
     b.precision.clear();
     b.icon_on.clear();
     b.options = alarm_card_options_normalized(b.options);
-    if (b.label.empty()) {
-      if (b.sensor == "home") b.label = "Arm Home";
-      else if (b.sensor == "disarm") b.label = "Disarm";
-      else b.label = "Arm Away";
+    const char *label_key = b.sensor == "home" ? "arm_home"
+      : b.sensor == "night" ? "arm_night"
+      : b.sensor == "vacation" ? "arm_vacation"
+      : b.sensor == "disarm" ? "disarm" : "arm_away";
+    if (b.label.empty() || b.label == espcontrol_i18n_key_en(label_key)) {
+      b.label = espcontrol_i18n_key(label_key);
     }
     if (b.icon.empty() || b.icon == "Auto" || alarm_action_legacy_icon_name(b.sensor, b.icon)) {
       b.icon = alarm_action_icon_name(b.sensor);
@@ -152,21 +177,12 @@ inline SubpageBtn normalize_subpage_btn(SubpageBtn b) {
     b.options = webhook_card_options_normalized(b.options);
   }
   if (b.type == "image") {
-    b.label.clear();
-    b.icon = "Auto";
-    b.icon_on = "Auto";
     b.sensor.clear();
     b.unit.clear();
     b.precision.clear();
     b.options = image_card_options_normalized(b.options);
-  }
-  if (b.type == "todo") {
-    b.sensor.clear();
-    b.unit.clear();
-    b.precision.clear();
-    b.options = todo_card_options_normalized(b.options);
+    normalize_image_card_overlay_fields(b.icon, b.options);
     b.icon_on = "Auto";
-    if (b.icon.empty() || b.icon == "Auto") b.icon = "Check";
   }
   if (b.type == "light_switch") {
     b.sensor.clear();
@@ -181,6 +197,9 @@ inline SubpageBtn normalize_subpage_btn(SubpageBtn b) {
     b.options = light_control_card_options_normalized(b.options);
   }
   if (b.type == "subpage") {
+    if (normalize_subpage_kind(cfg_option_value(b.options, "subpage_kind")) == "sensor") {
+      normalize_saved_config_subpage_fields(b);
+    }
     b.options = subpage_card_options_normalized(b.options, b.sensor, b.precision);
   }
   if (b.type == "option_select") {
@@ -211,18 +230,25 @@ inline SubpageBtn normalize_subpage_btn(SubpageBtn b) {
   ParsedCfg p;
   p.type = b.type;
   p.precision = b.precision;
-  if (!b.type.empty() && b.type != "action" && b.type != "alarm" &&
+  if (b.type == "timer") {
+    b.options = card_supporting_information_options("timer", b.options);
+  } else if (!b.type.empty() && b.type != "action" && b.type != "alarm" &&
       b.type != "alarm_action" &&
       !climate_card_type(b.type) && b.type != "cover" && b.type != "garage" && b.type != "gate" &&
-      b.type != "webhook" &&
-      b.type != "todo" &&
+      b.type != "webhook" && b.type != "wifi_qr" && b.type != "wifi_qr_card" &&
       b.type != "sensor" && b.type != "door_window" && b.type != "presence" &&
       b.type != "subpage" && b.type != "light_control" && b.type != "media" &&
+      b.type != "image" && b.type != "weather" && b.type != "solar" && b.type != "ha_calendar" && b.type != "flights" &&
       !fan_card_type(b.type) && !card_large_numbers_supported(p)) {
     b.options.clear();
   }
   if (b.type == "sensor") {
     b.options = sensor_card_options_normalized(b.options, b.precision);
+  }
+  retain_additional_card_supporting_information(b.options, b.type, b.sensor, b.precision, original_options);
+  if (!card_colors.empty()) {
+    if (!b.options.empty()) b.options += ",";
+    b.options += card_colors;
   }
   return b;
 }
@@ -241,92 +267,7 @@ inline ParsedCfg parsed_cfg_from_subpage_btn(const SubpageBtn &b) {
   return normalize_parsed_cfg(p);
 }
 
-inline lv_obj_t *create_grid_card_button(lv_obj_t *parent, lv_coord_t radius,
-                                         lv_coord_t pad,
-                                         const lv_font_t *label_font,
-                                         lv_color_t text_color) {
-  lv_obj_t *btn = lv_btn_create(parent);
-  lv_obj_set_style_radius(btn, radius, LV_PART_MAIN);
-  lv_obj_set_style_pad_all(btn, pad, LV_PART_MAIN);
-  if (label_font) lv_obj_set_style_text_font(btn, label_font, LV_PART_MAIN);
-  lv_obj_set_style_text_color(btn, text_color, LV_PART_MAIN);
-  lv_obj_set_style_shadow_width(btn, 0, LV_PART_MAIN);
-  return btn;
-}
-
-inline lv_obj_t *create_card_sensor_container(lv_obj_t *parent,
-                                              const lv_font_t *value_font,
-                                              const lv_font_t *unit_font,
-                                              lv_color_t text_color,
-                                              lv_obj_t **value_lbl,
-                                              lv_obj_t **unit_lbl) {
-  lv_obj_t *container = lv_obj_create(parent);
-  lv_obj_set_align(container, LV_ALIGN_TOP_LEFT);
-  lv_obj_set_size(container, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-  lv_obj_clear_flag(container, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_clear_flag(container, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_add_flag(container, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_set_style_bg_opa(container, LV_OPA_TRANSP, LV_PART_MAIN);
-  lv_obj_set_style_border_width(container, 0, LV_PART_MAIN);
-  lv_obj_set_style_pad_all(container, 0, LV_PART_MAIN);
-  lv_obj_set_style_pad_column(container, 0, LV_PART_MAIN);
-  lv_obj_set_layout(container, LV_LAYOUT_FLEX);
-  lv_obj_set_style_flex_flow(container, LV_FLEX_FLOW_ROW, LV_PART_MAIN);
-  lv_obj_set_style_flex_cross_place(container, LV_FLEX_ALIGN_END, LV_PART_MAIN);
-
-  lv_obj_t *value = lv_label_create(container);
-  if (value_font) lv_obj_set_style_text_font(value, value_font, LV_PART_MAIN);
-  lv_obj_set_style_text_color(value, text_color, LV_PART_MAIN);
-  lv_label_set_text(value, "--");
-
-  lv_obj_t *unit = lv_label_create(container);
-  if (unit_font) lv_obj_set_style_text_font(unit, unit_font, LV_PART_MAIN);
-  lv_obj_set_style_text_color(unit, text_color, LV_PART_MAIN);
-  lv_obj_set_style_pad_bottom(unit, 6, LV_PART_MAIN);
-  lv_label_set_text(unit, "");
-
-  if (value_lbl) *value_lbl = value;
-  if (unit_lbl) *unit_lbl = unit;
-  return container;
-}
-
-inline BtnSlot create_dynamic_card_slot(lv_obj_t *btn,
-                                        const lv_font_t *icon_font,
-                                        const lv_font_t *value_font,
-                                        const lv_font_t *label_font,
-                                        lv_color_t text_color,
-                                        const lv_font_t *subpage_icon_font = nullptr) {
-  BtnSlot slot{};
-  slot.config = nullptr;
-  slot.btn = btn;
-  slot.icon_lbl = lv_label_create(btn);
-  if (icon_font) lv_obj_set_style_text_font(slot.icon_lbl, icon_font, LV_PART_MAIN);
-  lv_obj_set_style_text_color(slot.icon_lbl, text_color, LV_PART_MAIN);
-  lv_label_set_text(slot.icon_lbl, "\U000F0493");
-  lv_obj_align(slot.icon_lbl, LV_ALIGN_TOP_LEFT, 0, 0);
-
-  slot.sensor_container = create_card_sensor_container(
-    btn, value_font, label_font, text_color, &slot.sensor_lbl, &slot.unit_lbl);
-
-  slot.text_lbl = lv_label_create(btn);
-  if (label_font) lv_obj_set_style_text_font(slot.text_lbl, label_font, LV_PART_MAIN);
-  lv_obj_set_style_text_color(slot.text_lbl, text_color, LV_PART_MAIN);
-  lv_label_set_text(slot.text_lbl, espcontrol_i18n("Configure"));
-  lv_obj_align(slot.text_lbl, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-  configure_button_label_wrap(slot.text_lbl);
-
-  slot.subpage_lbl = lv_label_create(btn);
-  const lv_font_t *chevron_font = subpage_icon_font ? subpage_icon_font : icon_font;
-  if (chevron_font) lv_obj_set_style_text_font(slot.subpage_lbl, chevron_font, LV_PART_MAIN);
-  lv_obj_set_style_text_color(slot.subpage_lbl, text_color, LV_PART_MAIN);
-  lv_obj_set_style_text_opa(slot.subpage_lbl, LV_OPA_50, LV_PART_MAIN);
-  lv_label_set_text(slot.subpage_lbl, "\U000F0142");
-  lv_obj_align(slot.subpage_lbl, LV_ALIGN_BOTTOM_RIGHT, 0, 2);
-  lv_obj_add_flag(slot.subpage_lbl, LV_OBJ_FLAG_HIDDEN);
-  return slot;
-}
-
-// Parse "order|entity:label:icon:...|entity:label:..." into a vector of SubpageBtns
+// Parse "order|entity:label:icon:...|entity:label:..." into subpage buttons.
 inline std::vector<SubpageBtn> parse_subpage_config(const std::string &sp_cfg) {
   std::vector<SubpageBtn> btns;
   if (sp_cfg.empty()) return btns;
@@ -393,8 +334,8 @@ inline bool subpage_back_token_span(const std::string &order_str, size_t start, 
   return true;
 }
 
-inline std::string get_subpage_back_label(const std::string &order_str) {
-  if (order_str.empty()) return espcontrol_i18n(std::string("Back"));
+inline std::string get_subpage_back_custom_label(const std::string &order_str) {
+  if (order_str.empty()) return std::string{};
   size_t st = 0;
   while (st <= order_str.length()) {
     size_t cm = order_str.find(',', st);
@@ -404,15 +345,41 @@ inline std::string get_subpage_back_label(const std::string &order_str) {
       size_t label_start = std::string::npos;
       if (subpage_back_token_span(order_str, st, cm, suffix, &label_start)) {
         if (label_start != std::string::npos) {
-          std::string label = decode_compact_subpage_field(order_str, label_start, cm - label_start);
-          return label.empty() ? espcontrol_i18n(std::string("Back")) : label;
+          size_t label_end = order_str.find(':', label_start);
+          if (label_end == std::string::npos || label_end > cm) label_end = cm;
+          std::string label = decode_compact_subpage_field(order_str, label_start, label_end - label_start);
+          return label.empty() ? std::string{} : label;
         }
-        return espcontrol_i18n(std::string("Back"));
+        return std::string{};
       }
     }
     st = cm + 1;
   }
-  return espcontrol_i18n(std::string("Back"));
+  return std::string{};
+}
+
+inline std::string get_subpage_back_label(const std::string &order_str) {
+  const std::string label = get_subpage_back_custom_label(order_str);
+  return label.empty() ? espcontrol_i18n(std::string("Back")) : label;
+}
+
+// A colour suffix follows the encoded label: B=Return%3AHome:FF8C00.
+inline std::string get_subpage_back_color(const std::string &order_str) {
+  size_t start = 0;
+  while (start < order_str.size()) {
+    size_t end = order_str.find(',', start);
+    if (end == std::string::npos) end = order_str.size();
+    char suffix = '\0';
+    size_t label_start = std::string::npos;
+    if (subpage_back_token_span(order_str, start, end, suffix, &label_start)) {
+      if (label_start == std::string::npos) return "";
+      const size_t separator = order_str.find(':', label_start);
+      if (separator == std::string::npos || separator >= end) return "";
+      return normalize_card_color_value(order_str.substr(separator + 1, end - separator - 1));
+    }
+    start = end + 1;
+  }
+  return "";
 }
 
 // Subpage grid layout with support for a back button token ("B")
@@ -426,91 +393,6 @@ struct SubpageOrder {
   bool has_back_token = false;
 };
 
-inline void subscribe_subpage_parent_indicator(
-    const std::string &entity_id,
-    lv_obj_t *parent_btn, lv_obj_t *parent_icon,
-    int parent_idx, bool *child_was_on,
-    bool has_alt_icon, const char *off_glyph, const char *on_glyph,
-    int *sp_on_count,
-    bool (*is_active_state)(esphome::StringRef) = is_entity_on_ref) {
-  ha_subscribe_state(
-    entity_id,
-    std::function<void(esphome::StringRef)>(
-      [parent_btn, parent_icon, parent_idx, child_was_on,
-       has_alt_icon, off_glyph, on_glyph, sp_on_count,
-       is_active_state](esphome::StringRef state) {
-        bool is_on = is_active_state(state);
-        if (is_on && !*child_was_on) {
-          sp_on_count[parent_idx]++;
-          *child_was_on = true;
-        } else if (!is_on && *child_was_on) {
-          sp_on_count[parent_idx]--;
-          *child_was_on = false;
-        }
-        if (sp_on_count[parent_idx] > 0) {
-          set_card_checked_state(parent_btn, true);
-          if (has_alt_icon) lv_label_set_text(parent_icon, on_glyph);
-        } else {
-          set_card_checked_state(parent_btn, false);
-          if (has_alt_icon) lv_label_set_text(parent_icon, off_glyph);
-        }
-      })
-  );
-}
-
-struct ClimateSubpageParentIndicatorCtx {
-  std::string hvac_mode = "off";
-  std::string hvac_action;
-  bool available = true;
-  lv_obj_t *parent_btn = nullptr;
-  lv_obj_t *parent_icon = nullptr;
-  bool has_alt_icon = false;
-  const char *off_glyph = nullptr;
-  const char *on_glyph = nullptr;
-};
-
-inline void apply_climate_subpage_parent_indicator(ClimateSubpageParentIndicatorCtx *ctx) {
-  if (!ctx) return;
-  bool working = ctx->available && climate_action_is_working(ctx->hvac_action);
-  set_card_checked_state(ctx->parent_btn, working);
-  if (ctx->has_alt_icon && ctx->parent_icon)
-    lv_label_set_text(ctx->parent_icon, working ? ctx->on_glyph : ctx->off_glyph);
-}
-
-inline void subscribe_climate_subpage_parent_indicator(
-    const std::string &entity_id,
-    lv_obj_t *parent_btn, lv_obj_t *parent_icon,
-    bool has_alt_icon, const char *off_glyph, const char *on_glyph) {
-  if (entity_id.empty()) return;
-  ClimateSubpageParentIndicatorCtx *ctx = new ClimateSubpageParentIndicatorCtx();
-  ctx->parent_btn = parent_btn;
-  ctx->parent_icon = parent_icon;
-  ctx->has_alt_icon = has_alt_icon;
-  ctx->off_glyph = off_glyph;
-  ctx->on_glyph = on_glyph;
-  apply_climate_subpage_parent_indicator(ctx);
-
-  ha_subscribe_state(
-    entity_id,
-    std::function<void(esphome::StringRef)>(
-      [ctx](esphome::StringRef state) {
-        ctx->hvac_mode = climate_hvac_service_value(string_ref_limited(state, HA_SHORT_STATE_MAX_LEN));
-        ctx->available = !climate_unavailable_value(ctx->hvac_mode);
-        if (!ctx->available) ctx->hvac_mode = "off";
-        apply_climate_subpage_parent_indicator(ctx);
-      })
-  );
-  ha_subscribe_attribute(
-    entity_id, std::string("hvac_action"),
-    std::function<void(esphome::StringRef)>(
-      [ctx](esphome::StringRef value) {
-        ctx->hvac_action = climate_lower(climate_trim(string_ref_limited(value, HA_SHORT_STATE_MAX_LEN)));
-        apply_climate_subpage_parent_indicator(ctx);
-      })
-  );
-}
-
-// Parse subpage order CSV; "B"/"Bd"/"Bw"/"Bb"/"Bt"/"Bx" tokens mark the back button position
 inline void parse_subpage_order(const std::string &order_str, int num_slots, int num_btns,
                                 SubpageOrder &result) {
   int slot_limit = bounded_grid_slots(num_slots);
@@ -552,3 +434,203 @@ inline void parse_subpage_order(const std::string &order_str, int num_slots, int
     st2 = cm + 1;
   }
 }
+
+inline void normalize_subpage_order_spans(SubpageOrder &order, int num_slots,
+                                          int cols) {
+  int slot_limit = bounded_grid_slots(num_slots);
+  if (order.has_back_token) {
+    normalize_grid_span_for_position(order.back_pos, slot_limit, cols,
+                                     order.back_row_span,
+                                     order.back_col_span);
+  }
+  for (int position = 0; position < slot_limit; position++) {
+    int button_index = order.positions[position];
+    if (button_index < 1 || button_index > MAX_GRID_SLOTS) continue;
+    int rendered_position = order.has_back_token ? position : position + 1;
+    if (rendered_position >= slot_limit) {
+      order.positions[position] = 0;
+      continue;
+    }
+    int &row_span = order.row_span[button_index - 1];
+    int &col_span = order.col_span[button_index - 1];
+    normalize_grid_span_for_position(rendered_position, slot_limit, cols,
+                                     row_span, col_span);
+  }
+}
+
+
+#ifndef ESPCONTROL_SUBPAGE_PARSER_ONLY
+
+inline lv_obj_t *create_grid_card_button(lv_obj_t *parent, lv_coord_t radius,
+                                         lv_coord_t pad,
+                                         const lv_font_t *label_font,
+                                         lv_color_t text_color,
+                                         bool continuous_corners = false) {
+  lv_obj_t *btn = lv_btn_create(parent);
+  apply_grid_card_corners(btn, radius, continuous_corners);
+  lv_obj_set_style_pad_all(btn, pad, LV_PART_MAIN);
+  if (label_font) lv_obj_set_style_text_font(btn, label_font, LV_PART_MAIN);
+  lv_obj_set_style_text_color(btn, text_color, LV_PART_MAIN);
+  lv_obj_set_style_shadow_width(btn, 0, LV_PART_MAIN);
+  return btn;
+}
+
+inline lv_obj_t *create_card_sensor_container(lv_obj_t *parent,
+                                              const lv_font_t *value_font,
+                                              const lv_font_t *unit_font,
+                                              lv_color_t text_color,
+                                              lv_obj_t **value_lbl,
+                                              lv_obj_t **unit_lbl) {
+  lv_obj_t *container = lv_obj_create(parent);
+  lv_obj_set_align(container, LV_ALIGN_TOP_LEFT);
+  lv_obj_set_size(container, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  espcontrol::lvgl_flags::set<LV_OBJ_FLAG_CLICKABLE>(container, false);
+  espcontrol::lvgl_flags::set<LV_OBJ_FLAG_SCROLLABLE>(container, false);
+  espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(container, true);
+  lv_obj_set_style_bg_opa(container, LV_OPA_TRANSP, LV_PART_MAIN);
+  lv_obj_set_style_border_width(container, 0, LV_PART_MAIN);
+  lv_obj_set_style_pad_all(container, 0, LV_PART_MAIN);
+  lv_obj_set_style_pad_column(container, 0, LV_PART_MAIN);
+  lv_obj_set_layout(container, LV_LAYOUT_FLEX);
+  lv_obj_set_style_flex_flow(container, LV_FLEX_FLOW_ROW, LV_PART_MAIN);
+  lv_obj_set_style_flex_cross_place(container, LV_FLEX_ALIGN_END, LV_PART_MAIN);
+
+  lv_obj_t *value = lv_label_create(container);
+  if (value_font) lv_obj_set_style_text_font(value, value_font, LV_PART_MAIN);
+  lv_obj_set_style_text_color(value, text_color, LV_PART_MAIN);
+  lv_label_set_display_text(value, "--");
+
+  lv_obj_t *unit = lv_label_create(container);
+  if (unit_font) lv_obj_set_style_text_font(unit, unit_font, LV_PART_MAIN);
+  lv_obj_set_style_text_color(unit, text_color, LV_PART_MAIN);
+  lv_obj_set_style_pad_bottom(unit, 6, LV_PART_MAIN);
+  lv_label_set_display_text(unit, "");
+
+  if (value_lbl) *value_lbl = value;
+  if (unit_lbl) *unit_lbl = unit;
+  return container;
+}
+
+inline BtnSlot create_dynamic_card_slot(lv_obj_t *btn,
+                                        const lv_font_t *icon_font,
+                                        const lv_font_t *value_font,
+                                        const lv_font_t *label_font,
+                                        lv_color_t text_color,
+                                        const lv_font_t *subpage_icon_font = nullptr) {
+  BtnSlot slot{};
+  slot.config = nullptr;
+  slot.btn = btn;
+  slot.icon_lbl = lv_label_create(btn);
+  if (icon_font) lv_obj_set_style_text_font(slot.icon_lbl, icon_font, LV_PART_MAIN);
+  lv_obj_set_style_text_color(slot.icon_lbl, text_color, LV_PART_MAIN);
+  lv_label_set_display_text(slot.icon_lbl, "\U000F0493");
+  lv_obj_align(slot.icon_lbl, LV_ALIGN_TOP_LEFT, 0, 0);
+
+  slot.sensor_container = create_card_sensor_container(
+    btn, value_font, label_font, text_color, &slot.sensor_lbl, &slot.unit_lbl);
+
+  slot.text_lbl = lv_label_create(btn);
+  if (label_font) lv_obj_set_style_text_font(slot.text_lbl, label_font, LV_PART_MAIN);
+  lv_obj_set_style_text_color(slot.text_lbl, text_color, LV_PART_MAIN);
+  lv_label_set_display_text(slot.text_lbl, espcontrol_i18n("Configure"));
+  lv_obj_align(slot.text_lbl, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+  configure_button_label_wrap(slot.text_lbl);
+
+  slot.subpage_lbl = lv_label_create(btn);
+  const lv_font_t *chevron_font = subpage_icon_font ? subpage_icon_font : icon_font;
+  if (chevron_font) lv_obj_set_style_text_font(slot.subpage_lbl, chevron_font, LV_PART_MAIN);
+  lv_obj_set_style_text_color(slot.subpage_lbl, text_color, LV_PART_MAIN);
+  lv_obj_set_style_text_opa(slot.subpage_lbl, LV_OPA_50, LV_PART_MAIN);
+  lv_label_set_display_text(slot.subpage_lbl, "\U000F0142");
+  lv_obj_align(slot.subpage_lbl, LV_ALIGN_BOTTOM_RIGHT, 0, 2);
+  espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(slot.subpage_lbl, true);
+  return slot;
+}
+
+inline void subscribe_subpage_parent_indicator(
+    const std::string &entity_id,
+    lv_obj_t *parent_btn, lv_obj_t *parent_icon,
+    int parent_idx, bool *child_was_on,
+    bool has_alt_icon, const char *off_glyph, const char *on_glyph,
+    int *sp_on_count,
+    bool (*is_active_state)(esphome::StringRef) = is_entity_on_ref) {
+  ha_subscribe_state(
+    entity_id,
+    std::function<void(esphome::StringRef)>(
+      [parent_btn, parent_icon, parent_idx, child_was_on,
+       has_alt_icon, off_glyph, on_glyph, sp_on_count,
+       is_active_state](esphome::StringRef state) {
+        bool is_on = is_active_state(state);
+        if (is_on && !*child_was_on) {
+          sp_on_count[parent_idx]++;
+          *child_was_on = true;
+        } else if (!is_on && *child_was_on) {
+          sp_on_count[parent_idx]--;
+          *child_was_on = false;
+        }
+        if (sp_on_count[parent_idx] > 0) {
+          set_card_checked_state(parent_btn, true);
+          if (has_alt_icon) lv_label_set_display_text(parent_icon, on_glyph);
+        } else {
+          set_card_checked_state(parent_btn, false);
+          if (has_alt_icon) lv_label_set_display_text(parent_icon, off_glyph);
+        }
+      })
+  );
+}
+
+struct ClimateSubpageParentIndicatorCtx {
+  std::string hvac_mode = "off";
+  std::string hvac_action;
+  bool available = true;
+  lv_obj_t *parent_btn = nullptr;
+  lv_obj_t *parent_icon = nullptr;
+  bool has_alt_icon = false;
+  const char *off_glyph = nullptr;
+  const char *on_glyph = nullptr;
+};
+
+inline void apply_climate_subpage_parent_indicator(ClimateSubpageParentIndicatorCtx *ctx) {
+  if (!ctx) return;
+  bool working = espcontrol::climate::parent_indicator_active(
+      ctx->available, ctx->hvac_mode, ctx->hvac_action);
+  set_card_checked_state(ctx->parent_btn, working);
+  if (ctx->has_alt_icon && ctx->parent_icon)
+    lv_label_set_display_text(ctx->parent_icon, working ? ctx->on_glyph : ctx->off_glyph);
+}
+
+inline void subscribe_climate_subpage_parent_indicator(
+    const std::string &entity_id,
+    lv_obj_t *parent_btn, lv_obj_t *parent_icon,
+    bool has_alt_icon, const char *off_glyph, const char *on_glyph) {
+  if (entity_id.empty()) return;
+  ClimateSubpageParentIndicatorCtx *ctx = new ClimateSubpageParentIndicatorCtx();
+  ctx->parent_btn = parent_btn;
+  ctx->parent_icon = parent_icon;
+  ctx->has_alt_icon = has_alt_icon;
+  ctx->off_glyph = off_glyph;
+  ctx->on_glyph = on_glyph;
+  apply_climate_subpage_parent_indicator(ctx);
+
+  ha_subscribe_state(
+    entity_id,
+    std::function<void(esphome::StringRef)>(
+      [ctx](esphome::StringRef state) {
+        ctx->hvac_mode = climate_hvac_service_value(string_ref_limited(state, HA_SHORT_STATE_MAX_LEN));
+        ctx->available = !climate_unavailable_value(ctx->hvac_mode);
+        if (!ctx->available) ctx->hvac_mode = "off";
+        apply_climate_subpage_parent_indicator(ctx);
+      })
+  );
+  ha_subscribe_attribute(
+    entity_id, std::string("hvac_action"),
+    std::function<void(esphome::StringRef)>(
+      [ctx](esphome::StringRef value) {
+        ctx->hvac_action = climate_lower(climate_trim(string_ref_limited(value, HA_SHORT_STATE_MAX_LEN)));
+        apply_climate_subpage_parent_indicator(ctx);
+      })
+  );
+}
+
+// Parse subpage order CSV; "B"/"Bd"/"Bw"/"Bb"/"Bt"/"Bx" tokens mark the back button position
+#endif  // ESPCONTROL_SUBPAGE_PARSER_ONLY

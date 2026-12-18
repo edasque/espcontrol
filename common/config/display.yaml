@@ -6,16 +6,93 @@
 # =============================================================================
 
 globals:
+  - id: s3_retained_dashboard_rotation
+    type: int
+    initial_value: '-1'
+
+  - id: card_curve_medium_default_migrated
+    type: bool
+    restore_value: yes
+    initial_value: 'false'
+  - id: metadata_overlay_toggle_migrated
+    type: bool
+    restore_value: yes
+    initial_value: 'false'
   - id: screen_rotation_ready
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: media_player_sleep_prevention_default_on_migrated
+    type: bool
+    restore_value: yes
+    initial_value: 'false'
+  # Live copy of "the night schedule is the winning display request", kept in
+  # step by display_mode_reconcile so the clock bar can show a moon without
+  # recomputing the schedule itself.
+  - id: clock_bar_night_mode_active
     type: bool
     restore_value: no
     initial_value: 'false'
 
 esphome:
   on_boot:
+    # Apply the new default before the grid's -100 boot phase uses the radius.
+    - priority: -90
+      then:
+        - lambda: |-
+            if (!id(card_curve_medium_default_migrated)) {
+              auto call = id(card_curve_select).make_call();
+              call.set_option("Medium");
+              call.perform();
+              id(card_curve_medium_default_migrated) = true;
+              // Store the marker now, rather than waiting for the global's poll.
+              card_curve_medium_default_migrated->update();
+              global_preferences->sync();
+            }
+    - priority: -100
+      then:
+        - lambda: |-
+            clock_bar_enable_settings_access(id(network_status_button));
+            espcontrol::clockbar::configuration().load();
+            clock_bar_extra_hide() = []() { espcontrol::clockbar::hide(); };
+            navigation_subpage_clock_bar_refresh() = []() {
+              navigation_refresh_subpage_label();
+              refresh_clock_bar_temperature_label_values(
+                  id(main_page)->obj,
+                  clock_bar_should_show(
+                      id(clock_bar_enabled).state,
+                      id(main_page)->obj,
+                      id(espcontrol_app).display().target_mode(),
+                      id(espcontrol_app).display().target_schedule_inactive()),
+                  id(indoor_temp_enable).state,
+                  id(outdoor_temp_enable).state,
+                  id(indoor_temp), id(outdoor_temp));
+            };
     # Apply restored clock-bar visibility before subpages copy main-page padding.
     - priority: -150
       then:
+        - lambda: |-
+            bool preferences_changed = false;
+            if (!id(metadata_overlay_toggle_migrated)) {
+              // Preserve metadata already enabled by the previous entity-only setting.
+              if (id(screensaver_metadata_entity).state.rfind("sensor.", 0) == 0)
+                id(metadata_overlay_enabled).turn_on();
+              id(metadata_overlay_toggle_migrated) = true;
+              preferences_changed = true;
+            }
+            if (!id(media_player_sleep_prevention_default_on_migrated)) {
+              id(media_player_sleep_prevention_enabled).turn_on();
+              id(media_player_sleep_prevention_default_on_migrated) = true;
+              preferences_changed = true;
+            }
+            float cover_art_delay_seconds = id(cover_art_delay).state;
+            if (std::isnan(cover_art_delay_seconds) || cover_art_delay_seconds < 3.0f) {
+              auto call = id(cover_art_delay).make_call();
+              call.set_value(3.0f);
+              call.perform();
+              preferences_changed = true;
+            }
+            if (preferences_changed) global_preferences->sync();
         - lambda: |-
             std::vector<std::string> restored_clock_bar_temperature_entities =
                 parse_clock_bar_temperature_entities(id(clock_bar_temperature_entities).state);
@@ -35,8 +112,23 @@ esphome:
             set_display_temperature_unit(id(temperature_unit_select).current_option(),
                                          id(timezone_select).current_option());
             set_display_temperature_degree_symbol(id(temperature_degree_symbol_enabled).state);
+            set_display_forecast_low_first(id(forecast_order_select).current_option() == "Low/High");
+            set_clock_bar_temperature_precision(
+                static_cast<int>(id(clock_bar_temperature_precision_setting).state));
         - script.execute: clock_bar_hide
         - script.execute: clock_bar_apply
+
+interval:
+  - interval: 500ms
+    then:
+      - lambda: |-
+          auto &refresh_clock_bar = navigation_subpage_clock_bar_refresh();
+          if (refresh_clock_bar) refresh_clock_bar();
+          if (espcontrol::clockbar::configuration().take_changed()) id(clock_bar_apply).execute();
+          espcontrol::clockbar::refresh(clock_bar_should_show(
+              id(clock_bar_enabled).state, id(main_page)->obj,
+              id(espcontrol_app).display().target_mode(),
+              id(espcontrol_app).display().target_schedule_inactive()));
 
 script:
   - id: clock_bar_hide
@@ -49,26 +141,38 @@ script:
           hide_clock_bar_top_layer_widgets(temperature_labels, 1,
                                            id(display_time),
                                            id(network_status_button));
-          ${voice_clock_bar_hide_code}
+          clock_bar_set_widget_hidden(id(night_mode_status_icon), true);
+          ${battery_status_hide_code}
           network_status_hide_modal();
 
   - id: clock_bar_apply
     mode: restart
     then:
       - lambda: |-
+          register_theme_hud(id(temperatures), id(display_time),
+                             id(network_status_icon_label),
+                             id(night_mode_status_icon_label));
+          const auto &display = id(espcontrol_app).display();
+          auto presentation_mode = display.target_mode();
+          #ifdef ESPCONTROL_UI_PROFILE_GUITION_ESP32_S3_4848S040
+          // The retained dashboard needs its clock bar even with the backlight off.
+          if (presentation_mode == espcontrol::DisplayMode::DISPLAY_OFF &&
+              id(s3_retained_dashboard_rotation) == static_cast<int>(id(main_lvgl).get_rotation())) {
+            presentation_mode = espcontrol::DisplayMode::ACTIVE;
+          }
+          #endif
           ClockBarVisibility visibility = clock_bar_resolve_visibility(
               id(clock_bar_enabled).state,
               id(main_page)->obj,
-              id(display_asleep),
-              id(screen_schedule_asleep),
-              id(is_clock_showing),
-              id(cover_art_screensaver_active),
-              id(screensaver_display_off_active),
-              id(screensaver_dimmed_active));
+              presentation_mode,
+              display.target_schedule_inactive());
           bool reserve_clock_bar_space = visibility.reserve_space;
           bool visible = visibility.visible;
           bool show_time = visible && id(clock_bar_time_enabled).state;
-          bool show_network = visible && id(network_status_enabled).state;
+          const auto &custom_bar = espcontrol::clockbar::configuration();
+          bool show_network = visible && (custom_bar.value().empty() ? id(network_status_enabled).state : custom_bar.contains("network"));
+          bool show_night_mode = visible && id(clock_bar_night_mode_enabled).state &&
+                                 id(clock_bar_night_mode_active);
           int clock_bar_screen_width = clock_bar_current_screen_width(${screen_width});
           int clock_bar_screen_height = clock_bar_current_screen_height(${screen_height});
           bool clock_bar_480_square =
@@ -94,9 +198,24 @@ script:
             hide_clock_bar_top_layer_widgets(temperature_labels, 1,
                                              id(display_time),
                                              id(network_status_button));
-            ${voice_clock_bar_hide_code}
+            clock_bar_set_widget_hidden(id(night_mode_status_icon), true);
+            ${battery_status_hide_code}
             network_status_hide_modal();
             return;
+          }
+
+          // Visible status icons pack leftwards from the screen edge. Seed the
+          // network glyph only when it is shown so a hidden network icon does
+          // not leave an empty slot before optional icons.
+          ClockBarRightIcons clock_bar_right_icons =
+              clock_bar_right_icons_begin(clock_bar_right_x, 8);
+          if (show_network) {
+            int clock_bar_network_box = lv_obj_get_width(id(network_status_button));
+            clock_bar_right_icons_seed(
+                clock_bar_right_icons,
+                clock_bar_network_box,
+                clock_bar_glyph_width(id(network_status_icon_label),
+                                      clock_bar_network_box));
           }
 
           apply_clock_bar_fixed_layout(
@@ -113,27 +232,44 @@ script:
               ${clock_bar_item_gap});
 
           if (show_time) {
-            lv_obj_clear_flag(id(display_time), LV_OBJ_FLAG_HIDDEN);
+            espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(display_time), false);
           } else {
-            lv_obj_add_flag(id(display_time), LV_OBJ_FLAG_HIDDEN);
+            espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(display_time), true);
           }
           if (show_network) {
-            lv_obj_clear_flag(id(network_status_button), LV_OBJ_FLAG_HIDDEN);
+            espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(network_status_button), false);
             id(network_status_refresh).execute();
           } else {
-            lv_obj_add_flag(id(network_status_button), LV_OBJ_FLAG_HIDDEN);
+            espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(network_status_button), true);
             network_status_hide_modal();
           }
-          ${voice_clock_bar_apply_code}
+          ${battery_status_apply_code}
+          if (show_night_mode) {
+            const int night_mode_box = lv_obj_get_width(id(night_mode_status_icon));
+            const int night_mode_icon_x = clock_bar_right_icons_next_x(
+                clock_bar_right_icons,
+                night_mode_box,
+                clock_bar_glyph_width(id(night_mode_status_icon_label),
+                                      night_mode_box));
+            lv_obj_align(id(night_mode_status_icon), LV_ALIGN_TOP_RIGHT,
+                         night_mode_icon_x,
+                         clock_bar_icon_y);
+            espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(night_mode_status_icon), false);
+          } else {
+            espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(night_mode_status_icon), true);
+          }
           if (!visible) return;
 
           refresh_clock_bar_temperature_label_values(id(main_page)->obj,
-                                    visible &&
-                                      !id(display_asleep) &&
-                                      !id(screen_schedule_asleep),
+                                    visible,
                                     id(indoor_temp_enable).state,
                                     id(outdoor_temp_enable).state,
                                     id(indoor_temp), id(outdoor_temp));
+          espcontrol::clockbar::apply(
+              espcontrol::clockbar::configuration().value(), visible, ${main_page_pad_top},
+              id(temperatures), id(display_time), id(network_status_icon_label),
+              id(night_mode_status_icon_label), id(network_status_button), id(clock_bar_night_mode_active),
+              ${clock_bar_battery_label});
 
 switch:
   - platform: template
@@ -171,6 +307,21 @@ switch:
       - script.execute: clock_bar_apply
 
   - platform: template
+    name: "${entity_screen_clock_bar_night_mode}"
+    internal: true
+    id: clock_bar_night_mode_enabled
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
+    icon: "mdi:weather-night"
+    web_server:
+      sorting_group_id: sg_display
+    on_turn_on:
+      - script.execute: clock_bar_apply
+    on_turn_off:
+      - script.execute: clock_bar_apply
+
+  - platform: template
     name: "${entity_screen_clock_bar_time}"
     internal: true
     id: clock_bar_time_enabled
@@ -197,35 +348,29 @@ switch:
       sorting_group_id: sg_display
     on_turn_on:
       - script.execute: clock_bar_apply
+      - script.execute: refresh_display_sensor_subscriptions
       - lambda: |-
           refresh_clock_bar_temperature_label_values(
             id(main_page)->obj,
             clock_bar_should_show(
               id(clock_bar_enabled).state,
               id(main_page)->obj,
-              id(display_asleep),
-              id(screen_schedule_asleep),
-              id(is_clock_showing),
-              id(cover_art_screensaver_active),
-              id(screensaver_display_off_active),
-              id(screensaver_dimmed_active)),
+              id(espcontrol_app).display().current_mode(),
+              id(espcontrol_app).display().target_schedule_inactive()),
             id(indoor_temp_enable).state,
             id(outdoor_temp_enable).state,
             id(indoor_temp), id(outdoor_temp));
     on_turn_off:
       - script.execute: clock_bar_apply
+      - script.execute: refresh_display_sensor_subscriptions
       - lambda: |-
           refresh_clock_bar_temperature_label_values(
             id(main_page)->obj,
             clock_bar_should_show(
               id(clock_bar_enabled).state,
               id(main_page)->obj,
-              id(display_asleep),
-              id(screen_schedule_asleep),
-              id(is_clock_showing),
-              id(cover_art_screensaver_active),
-              id(screensaver_display_off_active),
-              id(screensaver_dimmed_active)),
+              id(espcontrol_app).display().current_mode(),
+              id(espcontrol_app).display().target_schedule_inactive()),
             id(indoor_temp_enable).state,
             id(outdoor_temp_enable).state,
             id(indoor_temp), id(outdoor_temp));
@@ -242,35 +387,29 @@ switch:
       sorting_group_id: sg_display
     on_turn_on:
       - script.execute: clock_bar_apply
+      - script.execute: refresh_display_sensor_subscriptions
       - lambda: |-
           refresh_clock_bar_temperature_label_values(
             id(main_page)->obj,
             clock_bar_should_show(
               id(clock_bar_enabled).state,
               id(main_page)->obj,
-              id(display_asleep),
-              id(screen_schedule_asleep),
-              id(is_clock_showing),
-              id(cover_art_screensaver_active),
-              id(screensaver_display_off_active),
-              id(screensaver_dimmed_active)),
+              id(espcontrol_app).display().current_mode(),
+              id(espcontrol_app).display().target_schedule_inactive()),
             id(indoor_temp_enable).state,
             id(outdoor_temp_enable).state,
             id(indoor_temp), id(outdoor_temp));
     on_turn_off:
       - script.execute: clock_bar_apply
+      - script.execute: refresh_display_sensor_subscriptions
       - lambda: |-
           refresh_clock_bar_temperature_label_values(
             id(main_page)->obj,
             clock_bar_should_show(
               id(clock_bar_enabled).state,
               id(main_page)->obj,
-              id(display_asleep),
-              id(screen_schedule_asleep),
-              id(is_clock_showing),
-              id(cover_art_screensaver_active),
-              id(screensaver_display_off_active),
-              id(screensaver_dimmed_active)),
+              id(espcontrol_app).display().current_mode(),
+              id(espcontrol_app).display().target_schedule_inactive()),
             id(indoor_temp_enable).state,
             id(outdoor_temp_enable).state,
             id(indoor_temp), id(outdoor_temp));
@@ -293,12 +432,8 @@ switch:
             clock_bar_should_show(
               id(clock_bar_enabled).state,
               id(main_page)->obj,
-              id(display_asleep),
-              id(screen_schedule_asleep),
-              id(is_clock_showing),
-              id(cover_art_screensaver_active),
-              id(screensaver_display_off_active),
-              id(screensaver_dimmed_active)),
+              id(espcontrol_app).display().current_mode(),
+              id(espcontrol_app).display().target_schedule_inactive()),
             id(indoor_temp_enable).state,
             id(outdoor_temp_enable).state,
             id(indoor_temp), id(outdoor_temp));
@@ -310,12 +445,8 @@ switch:
             clock_bar_should_show(
               id(clock_bar_enabled).state,
               id(main_page)->obj,
-              id(display_asleep),
-              id(screen_schedule_asleep),
-              id(is_clock_showing),
-              id(cover_art_screensaver_active),
-              id(screensaver_display_off_active),
-              id(screensaver_dimmed_active)),
+              id(espcontrol_app).display().current_mode(),
+              id(espcontrol_app).display().target_schedule_inactive()),
             id(indoor_temp_enable).state,
             id(outdoor_temp_enable).state,
             id(indoor_temp), id(outdoor_temp));
@@ -355,7 +486,7 @@ switch:
                 option: "Clock"
       - if:
           condition:
-            lambda: 'return !id(display_asleep) && lv_scr_act() == id(main_page)->obj;'
+            lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::ACTIVE) && lv_scr_act() == id(main_page)->obj;'
           then:
             - script.execute: screensaver_idle_check
     on_turn_off:
@@ -368,7 +499,7 @@ switch:
                 option: "Display Off"
       - if:
           condition:
-            lambda: 'return !id(display_asleep) && lv_scr_act() == id(main_page)->obj;'
+            lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::ACTIVE) && lv_scr_act() == id(main_page)->obj;'
           then:
             - script.execute: screensaver_idle_check
 
@@ -377,7 +508,7 @@ switch:
     internal: true
     id: media_player_sleep_prevention_enabled
     optimistic: true
-    restore_mode: RESTORE_DEFAULT_OFF
+    restore_mode: RESTORE_DEFAULT_ON
     icon: "mdi:speaker-play"
     entity_category: config
     web_server:
@@ -385,15 +516,45 @@ switch:
     on_turn_on:
       - if:
           condition:
-            lambda: 'return !id(display_asleep) && lv_scr_act() == id(main_page)->obj;'
+            lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::ACTIVE) && lv_scr_act() == id(main_page)->obj;'
           then:
             - script.execute: screensaver_idle_check
     on_turn_off:
       - if:
           condition:
-            lambda: 'return !id(display_asleep) && lv_scr_act() == id(main_page)->obj;'
+            lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::ACTIVE) && lv_scr_act() == id(main_page)->obj;'
           then:
             - script.execute: screensaver_idle_check
+
+  - platform: template
+    name: "${entity_screen_saver_cover_art_playback_control}"
+    internal: true
+    id: cover_art_playback_control_enabled
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    icon: "mdi:play-pause"
+    entity_category: config
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_turn_on:
+      - script.execute: cover_art_refresh_playback_setting
+    on_turn_off:
+      - script.execute: cover_art_refresh_playback_setting
+
+  - platform: template
+    name: "${entity_screen_saver_cover_art_track_controls}"
+    internal: true
+    id: cover_art_track_controls_enabled
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    icon: "mdi:skip-next"
+    entity_category: config
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_turn_on:
+      - script.execute: cover_art_refresh_playback_setting
+    on_turn_off:
+      - script.execute: cover_art_refresh_playback_setting
 
   - platform: template
     name: "${entity_screen_saver_cover_art}"
@@ -412,6 +573,55 @@ switch:
       - script.execute: cover_art_disable
 
   - platform: template
+    name: "${entity_screen_saver_show_date}"
+    internal: true
+    id: clock_screensaver_show_date
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    icon: "mdi:calendar"
+    entity_category: config
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_turn_on:
+      - script.execute: clock_screensaver_update_time
+    on_turn_off:
+      - script.execute: clock_screensaver_update_time
+
+  - platform: template
+    name: "${entity_screen_saver_clock_overlay}"
+    internal: true
+    id: clock_overlay_enabled
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    icon: "mdi:clock-digital"
+    entity_category: config
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_turn_on:
+      - script.execute:
+          id: clock_overlay_apply
+          target_mode: !lambda 'return static_cast<int>(id(espcontrol_app).display().current_mode());'
+    on_turn_off:
+      - script.execute:
+          id: clock_overlay_apply
+          target_mode: !lambda 'return static_cast<int>(id(espcontrol_app).display().current_mode());'
+
+  - platform: template
+    name: "${entity_screen_saver_metadata_overlay}"
+    internal: true
+    id: metadata_overlay_enabled
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    icon: "mdi:information-outline"
+    entity_category: config
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_turn_on:
+      - script.execute: photo_metadata_refresh_subscription
+    on_turn_off:
+      - script.execute: photo_metadata_refresh_subscription
+
+  - platform: template
     name: "${entity_screen_saver_hide_cover_art_external_input}"
     internal: true
     id: cover_art_hide_external_input_enabled
@@ -428,6 +638,47 @@ switch:
 
 select:
   - platform: template
+    name: "${entity_screen_volume_increment}"
+    id: screen_volume_increment
+    entity_category: config
+    icon: "mdi:volume-plus"
+    optimistic: true
+    restore_value: true
+    initial_option: "1"
+    options: ["1", "5", "10"]
+    web_server:
+      sorting_group_id: sg_display
+    on_value:
+      then:
+        - lambda: |-
+            auto &increment = espcontrol::media::volume_increment;
+            if (x == "10") increment = 10;
+            else if (x == "5") increment = 5;
+            else increment = 1;
+
+  - platform: template
+    name: "${entity_screen_card_curve}"
+    id: card_curve_select
+    entity_category: config
+    icon: "mdi:rounded-corner"
+    optimistic: true
+    restore_value: true
+    initial_option: "Medium"
+    options:
+      - "Small"
+      - "Medium"
+      - "Large"
+    web_server:
+      sorting_group_id: sg_display
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return espcontrol_navigation_ready();'
+            then:
+              - script.execute: refresh_subpage_grid
+
+  - platform: template
     name: "${entity_screen_saver_action}"
     internal: true
     id: screensaver_action
@@ -440,6 +691,8 @@ select:
       - "Display Off"
       - "Screen Dimmed"
       - "Clock"
+      - "Camera"
+      - "Sensor Value"
     web_server:
       sorting_group_id: sg_screensaver
     on_value:
@@ -447,7 +700,11 @@ select:
         - lambda: |-
             std::string action = id(screensaver_action).current_option();
             id(screensaver_action_clock) = screensaver_action_clock_mode(action);
+            id(screensaver_action_sensor_value) = screensaver_action_sensor_value_mode(action);
             id(screensaver_action_dimmed) = screensaver_action_dimmed_mode(action);
+            id(screensaver_action_camera) =
+                ${screensaver_camera_supported} && screensaver_action_camera_mode(action);
+        - script.execute: screensaver_sensor_refresh_subscription
         - if:
             condition:
               lambda: |-
@@ -462,9 +719,44 @@ select:
               - switch.turn_off: clock_screensaver_enabled
         - if:
             condition:
-              lambda: 'return !id(display_asleep) && lv_scr_act() == id(main_page)->obj;'
+              lambda: |-
+                return screensaver_action_camera_mode(id(screensaver_action).current_option()) &&
+                       !${screensaver_camera_supported};
+            then:
+              - lambda: |-
+                  auto call = id(screensaver_action).make_call();
+                  call.set_option("Display Off");
+                  call.perform();
+        - if:
+            condition:
+              lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::ACTIVE) && lv_scr_act() == id(main_page)->obj;'
             then:
               - script.execute: screensaver_idle_check
+
+  - platform: template
+    name: "${entity_screen_saver_camera_image_mode}"
+    internal: true
+    id: screensaver_camera_image_mode
+    entity_category: config
+    icon: "mdi:image-size-select-large"
+    optimistic: true
+    restore_value: true
+    initial_option: "Fit"
+    options:
+      - "Fit"
+      - "Fill"
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: |-
+                return id(espcontrol_app).display().target_mode_is(
+                  espcontrol::DisplayMode::CAMERA);
+            then:
+              - lambda: 'id(camera_screensaver_downloaded_image)->cancel_update();'
+              - script.execute: camera_screensaver_request_image
 
   - platform: template
     name: "${entity_screen_temperature_unit}"
@@ -493,15 +785,32 @@ select:
               clock_bar_should_show(
                 id(clock_bar_enabled).state,
                 id(main_page)->obj,
-                id(display_asleep),
-                id(screen_schedule_asleep),
-                id(is_clock_showing),
-                id(cover_art_screensaver_active),
-                id(screensaver_display_off_active),
-                id(screensaver_dimmed_active)),
+                id(espcontrol_app).display().current_mode(),
+              id(espcontrol_app).display().target_schedule_inactive()),
               id(indoor_temp_enable).state,
               id(outdoor_temp_enable).state,
               id(indoor_temp), id(outdoor_temp));
+
+  - platform: template
+    name: "${entity_screen_forecast_order}"
+    internal: true
+    disabled_by_default: true
+    id: forecast_order_select
+    entity_category: config
+    icon: "mdi:swap-horizontal"
+    optimistic: true
+    restore_value: true
+    initial_option: "High/Low"
+    options:
+      - "High/Low"
+      - "Low/High"
+    web_server:
+      sorting_group_id: sg_display
+    on_value:
+      then:
+        - lambda: |-
+            set_display_forecast_low_first(id(forecast_order_select).current_option() == "Low/High");
+            refresh_forecast_order_labels();
 
 text:
   - platform: template
@@ -534,17 +843,14 @@ text:
                 return clock_bar_should_show(
                     id(clock_bar_enabled).state,
                     id(main_page)->obj,
-                    id(display_asleep),
-                    id(screen_schedule_asleep),
-                    id(is_clock_showing),
-                    id(cover_art_screensaver_active),
-                    id(screensaver_display_off_active),
-                    id(screensaver_dimmed_active));
+                    id(espcontrol_app).display().current_mode(),
+              id(espcontrol_app).display().target_schedule_inactive());
               },
               []() {
                 return id(outdoor_temp_enable).state;
               });
         - script.execute: clock_bar_apply
+        - script.execute: refresh_display_sensor_subscriptions
 
   - platform: template
     name: "${entity_indoor_temp_entity}"
@@ -561,6 +867,9 @@ text:
     update_interval: never
     web_server:
       sorting_group_id: sg_display
+    on_value:
+      then:
+        - script.execute: refresh_display_sensor_subscriptions
 
   - platform: template
     name: "${entity_outdoor_temp_entity}"
@@ -577,6 +886,9 @@ text:
     update_interval: never
     web_server:
       sorting_group_id: sg_display
+    on_value:
+      then:
+        - script.execute: refresh_display_sensor_subscriptions
 
   - platform: template
     name: "Screensaver Mode"
@@ -597,7 +909,7 @@ text:
       then:
         - if:
             condition:
-              lambda: 'return !id(display_asleep) && lv_scr_act() == id(main_page)->obj;'
+              lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::ACTIVE) && lv_scr_act() == id(main_page)->obj;'
             then:
               - script.execute: screensaver_idle_check
 
@@ -617,6 +929,105 @@ text:
     update_interval: never
     web_server:
       sorting_group_id: sg_screensaver
+    on_value:
+      then:
+        - script.execute: refresh_display_sensor_subscriptions
+        - script.execute: refresh_button_grid
+
+  - platform: template
+    name: "${entity_screen_saver_camera_entity}"
+    internal: true
+    id: screensaver_camera_entity
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    min_length: 0
+    max_length: 100
+    mode: text
+    entity_category: config
+    icon: "mdi:camera"
+    update_interval: never
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_value:
+      then:
+        - script.execute: camera_screensaver_config_changed
+
+  - platform: template
+    name: "${entity_screen_saver_sensor_entity}"
+    internal: true
+    id: screensaver_sensor_entity
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    min_length: 0
+    max_length: 100
+    mode: text
+    entity_category: config
+    icon: "mdi:gauge"
+    update_interval: never
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_value:
+      then:
+        - script.execute: screensaver_sensor_refresh_subscription
+
+  - platform: template
+    name: "${entity_screen_saver_sensor_label}"
+    internal: true
+    id: screensaver_sensor_label
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    min_length: 0
+    max_length: 64
+    mode: text
+    entity_category: config
+    icon: "mdi:label-outline"
+    update_interval: never
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_value:
+      then:
+        - script.execute: screensaver_sensor_render
+
+  - platform: template
+    name: "${entity_screen_saver_sensor_unit}"
+    internal: true
+    id: screensaver_sensor_unit
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    min_length: 0
+    max_length: 16
+    mode: text
+    entity_category: config
+    icon: "mdi:percent-outline"
+    update_interval: never
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_value:
+      then:
+        - script.execute: screensaver_sensor_render
+
+  - platform: template
+    name: "${entity_screen_saver_metadata_entity}"
+    internal: true
+    id: screensaver_metadata_entity
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    min_length: 0
+    max_length: 100
+    mode: text
+    entity_category: config
+    icon: "mdi:information-outline"
+    update_interval: never
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_value:
+      then:
+        - script.execute: photo_metadata_refresh_subscription
 
   # Optional media player that keeps the screensaver awake while playing.
   - platform: template
@@ -636,9 +1047,10 @@ text:
       sorting_group_id: sg_screensaver
     on_value:
       then:
+        - script.execute: refresh_display_sensor_subscriptions
         - if:
             condition:
-              lambda: 'return !id(display_asleep) && lv_scr_act() == id(main_page)->obj;'
+              lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::ACTIVE) && lv_scr_act() == id(main_page)->obj;'
             then:
               - script.execute: screensaver_idle_check
 
@@ -654,6 +1066,29 @@ text:
     mode: text
     entity_category: config
     icon: "mdi:speaker-play"
+    update_interval: never
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_value:
+      then:
+        - globals.set:
+            id: cover_art_subscribed_entity
+            value: '""'
+        - script.execute: cover_art_playback_stopped
+        - script.execute: cover_art_resubscribe
+
+  - platform: template
+    name: "${entity_screen_saver_cover_art_secondary_entity}"
+    internal: true
+    id: cover_art_secondary_media_player_entity
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    min_length: 0
+    max_length: 100
+    mode: text
+    entity_category: config
+    icon: "mdi:video-input-hdmi"
     update_interval: never
     web_server:
       sorting_group_id: sg_screensaver
@@ -690,6 +1125,101 @@ text:
 
 number:
   - platform: template
+    name: "${entity_clock_bar_temperature_precision}"
+    internal: true
+    id: clock_bar_temperature_precision_setting
+    min_value: 0
+    max_value: 2
+    step: 1
+    initial_value: 0
+    restore_value: true
+    optimistic: true
+    entity_category: config
+    icon: "mdi:decimal"
+    web_server:
+      sorting_group_id: sg_display
+    on_value:
+      then:
+        - lambda: |-
+            set_clock_bar_temperature_precision(static_cast<int>(x));
+            refresh_clock_bar_temperature_label_values(
+              id(main_page)->obj,
+              clock_bar_should_show(
+                id(clock_bar_enabled).state,
+                id(main_page)->obj,
+                id(espcontrol_app).display().current_mode(),
+                id(espcontrol_app).display().target_schedule_inactive()),
+              id(indoor_temp_enable).state,
+              id(outdoor_temp_enable).state,
+              id(indoor_temp), id(outdoor_temp));
+
+  - platform: template
+    name: "${entity_screen_saver_camera_dimming}"
+    internal: true
+    id: screensaver_camera_dimming
+    min_value: 0
+    max_value: 100
+    step: 1
+    initial_value: 0
+    restore_value: true
+    optimistic: true
+    unit_of_measurement: "%"
+    entity_category: config
+    icon: "mdi:brightness-6"
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_value:
+      then:
+        - script.execute: camera_screensaver_apply_dimming
+        - lambda: 'global_preferences->sync();'
+
+  - platform: template
+    name: "${entity_screen_saver_daytime_dimmed_brightness}"
+    internal: true
+    id: screensaver_dimmed_brightness_day
+    min_value: 1
+    max_value: 100
+    step: 1
+    initial_value: 10
+    restore_value: true
+    optimistic: true
+    unit_of_measurement: "%"
+    entity_category: config
+    icon: "mdi:brightness-7"
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::DIMMED);'
+            then:
+              - script.execute: screensaver_dimmed_refresh_brightness
+
+  - platform: template
+    name: "${entity_screen_saver_nighttime_dimmed_brightness}"
+    internal: true
+    id: screensaver_dimmed_brightness_night
+    min_value: 1
+    max_value: 100
+    step: 1
+    initial_value: 10
+    restore_value: true
+    optimistic: true
+    unit_of_measurement: "%"
+    entity_category: config
+    icon: "mdi:brightness-4"
+    web_server:
+      sorting_group_id: sg_screensaver
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::DIMMED);'
+            then:
+              - script.execute: screensaver_dimmed_refresh_brightness
+
+  - platform: template
     name: "${entity_screen_saver_daytime_clock_brightness}"
     internal: true
     id: clock_brightness_day
@@ -709,7 +1239,7 @@ number:
         - lambda: 'global_preferences->sync();'
         - if:
             condition:
-              lambda: 'return id(is_clock_showing);'
+              lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::CLOCK);'
             then:
               - script.execute: clock_screensaver_refresh_brightness
 
@@ -733,10 +1263,12 @@ number:
         - lambda: 'global_preferences->sync();'
         - if:
             condition:
-              lambda: 'return id(is_clock_showing);'
+              lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::CLOCK);'
             then:
               - script.execute: clock_screensaver_refresh_brightness
 
+  # Retained for Manual brightness mode and to migrate existing panels to
+  # separate automatic day/night dimmed-screen settings.
   - platform: template
     name: "${entity_screen_saver_dimmed_brightness}"
     internal: true
@@ -756,7 +1288,7 @@ number:
       then:
         - if:
             condition:
-              lambda: 'return id(screensaver_dimmed_active);'
+              lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::DIMMED);'
             then:
               - script.execute: screensaver_dimmed_refresh_brightness
 
@@ -764,7 +1296,7 @@ number:
     name: "${entity_screen_saver_cover_art_delay}"
     internal: true
     id: cover_art_delay
-    min_value: 0
+    min_value: 3
     max_value: 300
     step: 1
     initial_value: 10
@@ -778,33 +1310,6 @@ number:
     on_value:
       then:
         - script.execute: cover_art_playback_refresh
-
-  - platform: template
-    name: "${entity_screen_saver_cover_art_touch_pause}"
-    internal: true
-    id: cover_art_touch_pause
-    min_value: 0
-    max_value: 300
-    step: 10
-    initial_value: 120
-    restore_value: true
-    optimistic: true
-    unit_of_measurement: "s"
-    entity_category: config
-    icon: "mdi:gesture-tap"
-    web_server:
-      sorting_group_id: sg_screensaver
-    on_value:
-      then:
-        - if:
-            condition:
-              lambda: |-
-                return !id(cover_art_screensaver_active) &&
-                       id(cover_art_media_playing) &&
-                       id(cover_art_manual_pause_until_ms) != 0 &&
-                       (int32_t)(id(cover_art_manual_pause_until_ms) - millis()) > 0;
-            then:
-              - script.execute: cover_art_delay_timer
 
   - platform: template
     name: "${entity_screen_saver_track_overlay_duration}"
@@ -825,7 +1330,7 @@ number:
       then:
         - if:
             condition:
-              lambda: 'return id(cover_art_screensaver_active);'
+              lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::COVER_ART);'
             then:
               - script.execute: cover_art_show_track_overlay
 
@@ -893,7 +1398,7 @@ number:
       then:
         - if:
             condition:
-              lambda: 'return !id(display_asleep) && lv_scr_act() == id(main_page)->obj;'
+              lambda: 'return id(espcontrol_app).display().current_mode_is(espcontrol::DisplayMode::ACTIVE) && lv_scr_act() == id(main_page)->obj;'
             then:
               - script.execute: screensaver_idle_check
 

@@ -17,7 +17,8 @@ ethernet:
   phy_addr: 1
   on_connect:
     - script.execute: ntp_servers_apply_after_network
-    - script.stop: setup_screen_dim
+    - lambda: 'id(espcontrol_app).home_assistant_endpoint().request_discovery();'
+    - script.execute: setup_screen_dim_cancel
     - lambda: |-
         ESP_LOGI("connectivity", "Ethernet connected (%lu ms)", millis());
         lv_label_set_text(id(loading_status_label), espcontrol_i18n("Connected"));
@@ -36,8 +37,11 @@ ethernet:
                 - lvgl.page.show: ha_setup_page
                 - script.execute: setup_screen_dim
               else:
-                - script.execute: ha_reconnect_flow
+                - script.execute: navigate_after_api
   on_disconnect:
+    - lambda: |-
+        id(cover_art_home_assistant_client_address).clear();
+        id(cover_art_resolve_home_assistant_base_url).execute();
     - if:
         condition:
           lambda: 'return !id(boot_grace_period);'
@@ -46,18 +50,13 @@ ethernet:
           - lvgl.page.show: ethernet_setup_page
           - script.execute: setup_screen_dim
 
-api:
-  on_client_connected:
-    - script.stop: ha_reconnect_flow
-    - script.execute: ha_restore_after_api
-
 script:
   - id: ha_restore_after_api
     mode: restart
     then:
       - if:
           condition:
-            lambda: 'return ha_api_connected();'
+            lambda: 'return ha_api_connected() && !id(ha_connection_warning_active);'
           then:
             - if:
                 condition:
@@ -67,44 +66,30 @@ script:
                       condition:
                         lambda: 'return id(button_order).state.empty();'
                       then:
-                        - script.stop: setup_screen_dim
+                        - script.execute: setup_screen_dim_cancel
                         - script.execute: clock_bar_hide
                         - lvgl.page.show: ha_actions_page
                       else:
                         - script.execute: navigate_after_api
-                else:
-                  - script.execute: navigate_after_api
-
-  - id: ha_reconnect_flow
-    mode: restart
-    then:
-      - delay: 5s
-      - if:
-          condition:
-            lambda: |-
-              return ethernet::global_eth_component != nullptr &&
-                     ethernet::global_eth_component->is_connected() &&
-                     !ha_api_state_connected();
-          then:
-            - script.execute: clock_bar_hide
-            - lambda: |-
-                lv_label_set_text(id(ha_setup_title), espcontrol_i18n("Trying to connect to Home Assistant"));
-                lv_label_set_text(id(ha_setup_instructions), espcontrol_i18n("If this persists, check your server for issues"));
-                lv_label_set_text(id(ha_setup_path), "");
-            - lvgl.page.show: ha_setup_page
-            - script.execute: setup_screen_dim
 
   - id: navigate_after_api
     mode: restart
     then:
-      - script.stop: setup_screen_dim
+      - script.execute: setup_screen_dim_cancel
+      - wait_until:
+          condition:
+            lambda: 'return !espcontrol::pooled_application_selected() || espcontrol_navigation_ready();'
       - if:
           condition:
-            lambda: 'return !id(button_order).state.empty();'
+            lambda: 'return espcontrol::application_grid_configured(!id(button_order).state.empty());'
           then:
+            - wait_until:
+                condition:
+                  lambda: |-
+                    return id(espcontrol_app).display().target_mode_is(
+                        espcontrol::DisplayMode::ACTIVE);
             - lvgl.page.show: main_page
-            - script.execute: clock_bar_apply
-            - script.execute: screensaver_idle_check
+            - script.execute: display_active_finalize
           else:
             - lambda: |-
                 auto ips = ethernet::global_eth_component->get_ip_addresses();

@@ -1,4 +1,11 @@
 #pragma once
+#include "cover_command_policy.h"
+#include "light_temperature_color.h"
+#include "media_playback_clock.h"
+#include "media_playback_modes.h"
+#include "media_volume_capability.h"
+#include "number_slider_policy.h"
+#include "screensaver_pin.h"
 
 // Internal implementation detail for button_grid.h. Include button_grid.h from device YAML.
 
@@ -23,11 +30,11 @@ inline void send_turn_on_action(const std::string &entity_id) {
 }
 
 inline bool action_card_requires_value(const std::string &action) {
-  return action == "input_number.set_value";
+  return action == "number.set_value" || action == "input_number.set_value";
 }
 
 inline const char *action_card_value_key(const std::string &action) {
-  if (action == "input_number.set_value") return "value";
+  if (action_card_requires_value(action)) return "value";
   return nullptr;
 }
 
@@ -124,21 +131,22 @@ inline bool action_card_action_allowed(const std::string &action) {
          action_card_requires_value(action);
 }
 
-inline void send_action_card_action(const ParsedCfg &p) {
+inline bool send_action_card_action(const ParsedCfg &p) {
   if (action_card_local_action(p)) {
-    if (!p.entity.empty()) send_local_action(p.entity);
-    return;
+    if (p.entity.empty()) return false;
+    send_local_action(p.entity);
+    return true;
   }
-  if (p.entity.empty() || p.sensor.empty() || !action_card_action_allowed(p.sensor)) return;
-  if (action_card_option_select(p)) return;
+  if (p.entity.empty() || p.sensor.empty() || !action_card_action_allowed(p.sensor)) return false;
+  if (action_card_option_select(p)) return false;
   const char *value_key = action_card_value_key(p.sensor);
-  if (value_key && p.unit.empty()) return;
+  if (value_key && p.unit.empty()) return false;
   std::vector<ActionCardScriptField> script_fields = p.sensor == "script.turn_on"
     ? action_card_script_fields(p.options)
     : std::vector<ActionCardScriptField>();
 
   esphome::api::HomeassistantActionRequest req;
-  if (!ha_action_begin(req, p.sensor.c_str(), false, 1 + (value_key ? 1 : 0))) return;
+  if (!ha_action_begin(req, p.sensor.c_str(), false, 1 + (value_key ? 1 : 0))) return false;
   std::string script_fields_template;
   if (!script_fields.empty()) {
     script_fields_template = action_card_script_fields_template(script_fields);
@@ -155,7 +163,7 @@ inline void send_action_card_action(const ParsedCfg &p) {
     ha_action_add_data_template(req, "variables", script_fields_template.c_str());
     action_card_add_script_field_variables(req, script_fields);
   }
-  ha_action_send(req);
+  return ha_action_send(req);
 }
 
 using WebhookHeaders = std::vector<esphome::http_request::Header>;
@@ -321,6 +329,15 @@ constexpr int COVER_SUPPORT_CLOSE_TILT = 32;
 constexpr int COVER_SUPPORT_STOP_TILT = 64;
 constexpr int COVER_SUPPORT_SET_TILT_POSITION = 128;
 
+static_assert(espcontrol::cover_command::normal_feature("open") == COVER_SUPPORT_OPEN &&
+              espcontrol::cover_command::normal_feature("close") == COVER_SUPPORT_CLOSE &&
+              espcontrol::cover_command::normal_feature("stop") == COVER_SUPPORT_STOP &&
+              espcontrol::cover_command::normal_feature("set_position") == COVER_SUPPORT_SET_POSITION &&
+              espcontrol::cover_command::tilt_feature("open") == COVER_SUPPORT_OPEN_TILT &&
+              espcontrol::cover_command::tilt_feature("close") == COVER_SUPPORT_CLOSE_TILT &&
+              espcontrol::cover_command::tilt_feature("stop") == COVER_SUPPORT_STOP_TILT &&
+              espcontrol::cover_command::tilt_feature("set_position") == COVER_SUPPORT_SET_TILT_POSITION);
+
 inline bool cover_parse_supported_features(esphome::StringRef val, int &features) {
   std::string value = normalized_state_text(val);
   if (value.empty() || value == "none" || value == "null" ||
@@ -343,19 +360,11 @@ inline const char *cover_tilt_command_service(const std::string &sensor) {
 }
 
 inline int cover_command_normal_feature(const std::string &sensor) {
-  if (sensor == "open") return COVER_SUPPORT_OPEN;
-  if (sensor == "close") return COVER_SUPPORT_CLOSE;
-  if (sensor == "stop") return COVER_SUPPORT_STOP;
-  if (sensor == "set_position") return COVER_SUPPORT_SET_POSITION;
-  return 0;
+  return espcontrol::cover_command::normal_feature(sensor);
 }
 
 inline int cover_command_tilt_feature(const std::string &sensor) {
-  if (sensor == "open") return COVER_SUPPORT_OPEN_TILT;
-  if (sensor == "close") return COVER_SUPPORT_CLOSE_TILT;
-  if (sensor == "stop") return COVER_SUPPORT_STOP_TILT;
-  if (sensor == "set_position") return COVER_SUPPORT_SET_TILT_POSITION;
-  return 0;
+  return espcontrol::cover_command::tilt_feature(sensor);
 }
 
 struct CoverCommandCtx {
@@ -367,22 +376,13 @@ struct CoverCommandCtx {
 inline bool cover_command_use_tilt(const std::string &sensor,
                                    bool supported_features_known,
                                    int supported_features) {
-  if (!supported_features_known) return false;
-  int normal_feature = cover_command_normal_feature(sensor);
-  int tilt_feature = cover_command_tilt_feature(sensor);
-  return normal_feature != 0 && tilt_feature != 0 &&
-         (supported_features & normal_feature) == 0 &&
-         (supported_features & tilt_feature) != 0;
+  return espcontrol::cover_command::use_tilt(sensor, supported_features_known, supported_features);
 }
 
 inline bool cover_command_supported(const std::string &sensor,
                                     bool supported_features_known,
                                     int supported_features) {
-  if (!supported_features_known) return true;
-  int normal_feature = cover_command_normal_feature(sensor);
-  int tilt_feature = cover_command_tilt_feature(sensor);
-  return (normal_feature != 0 && (supported_features & normal_feature) != 0) ||
-         (tilt_feature != 0 && (supported_features & tilt_feature) != 0);
+  return espcontrol::cover_command::supported(sensor, supported_features_known, supported_features);
 }
 
 inline void cover_command_apply_supported_features(CoverCommandCtx *ctx, int features) {
@@ -424,8 +424,12 @@ inline int cover_position_value(const std::string &value) {
 }
 
 inline uint32_t next_cover_stop_call_id() {
+#ifdef ESPCONTROL_SDK_HA_ACTION_IDS
+  return ha_next_sdk_action_response_call_id();
+#else
   static uint32_t call_id = 200000;
   return call_id++;
+#endif
 }
 
 inline uint32_t &cover_stop_pending_call_id() {
@@ -450,17 +454,17 @@ inline void cover_stop_cancel_pending_request() {
   ha_cancel_action_response_callback(call_id, "api disconnected");
 }
 
-inline void send_cover_command_action(const ParsedCfg &p, bool tilt_command = false) {
+inline bool send_cover_command_action(const ParsedCfg &p, bool tilt_command = false) {
   const char *service = tilt_command
     ? cover_tilt_command_service(p.sensor)
     : cover_command_service(p.sensor);
-  if (p.entity.empty() || service == nullptr) return;
+  if (p.entity.empty() || service == nullptr) return false;
 
   bool has_position = p.sensor == "set_position";
   bool wants_stop_response = p.sensor == "stop" && !tilt_command;
   esphome::api::HomeassistantActionRequest req;
   uint32_t call_id = wants_stop_response ? next_cover_stop_call_id() : 0;
-  if (!ha_action_begin(req, service, false, has_position ? 2 : 1, call_id)) return;
+  if (!ha_action_begin(req, service, false, has_position ? 2 : 1, call_id)) return false;
   if (wants_stop_response) {
     req.call_id = call_id;
   }
@@ -473,26 +477,29 @@ inline void send_cover_command_action(const ParsedCfg &p, bool tilt_command = fa
   bool cover_stop_tracked = false;
   if (wants_stop_response) {
     std::string entity_id = p.entity;
+    const uint32_t generation = ha_subscription_generation();
     cover_stop_tracked = cover_stop_track_pending(req.call_id);
     if (cover_stop_tracked) {
       if (!ha_register_action_response_callback(
         req.call_id,
-        [entity_id, call_id = req.call_id](const esphome::api::ActionResponse &response) {
+        [entity_id, generation, call_id = req.call_id](const esphome::api::ActionResponse &response) {
           cover_stop_clear_pending(call_id);
+          if (generation != ha_subscription_generation()) return;
           if (response.is_success()) return;
-          ESP_LOGW("cover", "cover.stop_cover failed for %s: %s; falling back to cover toggle",
+          ESP_LOGW("cover", "cover.stop_cover failed for %s: %s",
                    entity_id.c_str(), response.get_error_message().c_str());
-          send_toggle_action(entity_id);
         })) {
         cover_stop_clear_pending(req.call_id);
         cover_stop_tracked = false;
       }
     }
   }
-  if (!ha_action_send(req) && cover_stop_tracked) {
+  const bool sent = ha_action_send(req);
+  if (!sent && cover_stop_tracked) {
     cover_stop_clear_pending(req.call_id);
     ha_cancel_action_response_callback(req.call_id, "send failed");
   }
+  return sent;
 }
 
 inline void send_cover_command_action(const std::string &entity_id,
@@ -516,42 +523,72 @@ inline void send_cover_command_action(const CoverCommandCtx &ctx) {
     cover_command_use_tilt(p.sensor, ctx.supported_features_known, ctx.supported_features));
 }
 
-// Send HA action for a slider change: toggle (value<0), brightness, or cover position/tilt
-inline void send_slider_action(const std::string &entity_id, int value, bool cover_tilt = false) {
+inline bool send_numeric_slider_action(const std::string &entity_id, double value,
+                                       const espcontrol::number_slider::Metadata &metadata) {
+  const char *service = espcontrol::number_slider::service_for_entity(entity_id);
+  if (!service) {
+    ESP_LOGW("slider", "Ignoring numeric slider command for unsupported entity %s",
+             entity_id.c_str());
+    return false;
+  }
+  esphome::api::HomeassistantActionRequest req;
+  if (!ha_action_begin(req, service, false, 2)) return false;
+  ha_action_add_entity(req, entity_id);
+  const std::string formatted = espcontrol::number_slider::format_value(value, metadata);
+  ha_action_add_data(req, "value", formatted.c_str());
+  return ha_action_send(req);
+}
+
+// Send HA action for a percentage slider change or its on-card toggle.
+inline bool send_slider_action(const std::string &entity_id, int value, bool cover_tilt = false) {
   esphome::api::HomeassistantActionRequest req;
   if (value < 0) {
-    if (!ha_action_begin(req, "homeassistant.toggle", false, 1)) return;
+    if (espcontrol::number_slider::is_numeric_entity(entity_id)) {
+      ESP_LOGW("slider", "Numeric slider %s has no toggle action", entity_id.c_str());
+      return false;
+    }
+    if (!is_cover_entity(entity_id) && !is_fan_entity(entity_id) &&
+        !espcontrol::number_slider::has_domain(entity_id, "light")) {
+      ESP_LOGW("slider", "Ignoring slider toggle for unsupported entity %s",
+               entity_id.c_str());
+      return false;
+    }
+    if (!ha_action_begin(req, "homeassistant.toggle", false, 1)) return false;
     ha_action_add_entity(req, entity_id);
   } else if (is_cover_entity(entity_id)) {
     if (!ha_action_begin(req,
       cover_tilt ? "cover.set_cover_tilt_position" : "cover.set_cover_position",
-      false, 2)) return;
+      false, 2)) return false;
     ha_action_add_entity(req, entity_id);
-    char buf[8];
+    char buf[12];
     snprintf(buf, sizeof(buf), "%d", value);
     ha_action_add_data(req, cover_tilt ? "tilt_position" : "position", buf);
   } else if (is_fan_entity(entity_id)) {
     if (value == 0) {
-      if (!ha_action_begin(req, "fan.turn_off", false, 1)) return;
+      if (!ha_action_begin(req, "fan.turn_off", false, 1)) return false;
       ha_action_add_entity(req, entity_id);
     } else {
-      if (!ha_action_begin(req, "fan.turn_on", false, 2)) return;
+      if (!ha_action_begin(req, "fan.turn_on", false, 2)) return false;
       ha_action_add_entity(req, entity_id);
-      char buf[8];
+      char buf[12];
       snprintf(buf, sizeof(buf), "%d", value);
       ha_action_add_data(req, "percentage", buf);
     }
-  } else if (value == 0) {
-    if (!ha_action_begin(req, "light.turn_off", false, 1)) return;
+  } else if (espcontrol::number_slider::has_domain(entity_id, "light") && value == 0) {
+    if (!ha_action_begin(req, "light.turn_off", false, 1)) return false;
     ha_action_add_entity(req, entity_id);
-  } else {
-    if (!ha_action_begin(req, "light.turn_on", false, 2)) return;
+  } else if (espcontrol::number_slider::has_domain(entity_id, "light")) {
+    if (!ha_action_begin(req, "light.turn_on", false, 2)) return false;
     ha_action_add_entity(req, entity_id);
-    char buf[8];
+    char buf[12];
     snprintf(buf, sizeof(buf), "%d", value);
     ha_action_add_data(req, "brightness_pct", buf);
+  } else {
+    ESP_LOGW("slider", "Ignoring slider command for unsupported entity %s",
+             entity_id.c_str());
+    return false;
   }
-  ha_action_send(req);
+  return ha_action_send(req);
 }
 
 // Parse "min-max" kelvin range from the unit config field (e.g. "2000-6500").
@@ -574,17 +611,7 @@ inline void parse_kelvin_range(const std::string &unit, int &min_k, int &max_k) 
 // shift between two cool-white shades — instead of stretching the full
 // amber-to-blue gradient across two values that should both look cool.
 inline lv_color_t kelvin_to_fill_color(int k, int /*min_k*/, int /*max_k*/) {
-  constexpr int KELVIN_REF_MIN = 2000;
-  constexpr int KELVIN_REF_MAX = 6500;
-  float t = (float)(k - KELVIN_REF_MIN) /
-            (float)(KELVIN_REF_MAX - KELVIN_REF_MIN);
-  if (t < 0.0f) t = 0.0f;
-  if (t > 1.0f) t = 1.0f;
-  // warm = 0xFF8012, cool = 0xB8CCFF
-  uint8_t r = (uint8_t)(0xFF + t * (float)(0xB8 - 0xFF) + 0.5f);
-  uint8_t g = (uint8_t)(0x80 + t * (float)(0xCC - 0x80) + 0.5f);
-  uint8_t b = (uint8_t)(0x12 + t * (float)(0xFF - 0x12) + 0.5f);
-  return lv_color_make(r, g, b);
+  return lv_color_hex(espcontrol::light_temperature::fill_color(k));
 }
 
 // Send light.turn_on with color_temp_kelvin mapped from 0-100 pct over [min_k, max_k].
@@ -647,18 +674,32 @@ inline const char *media_service_for_mode(const std::string &mode) {
   return card_runtime_media_playback_service(mode);
 }
 
-inline void send_media_player_action(const std::string &entity_id,
-                                     const char *service,
-                                     const char *value_key = nullptr,
-                                     const char *value = nullptr) {
-  if (entity_id.empty() || service == nullptr || service[0] == '\0') return;
+inline bool send_media_player_action(const std::string& entity_id, const char* service,
+                                     const char* value_key = nullptr, const char* value = nullptr) {
+  if (entity_id.empty() || service == nullptr || service[0] == '\0') return false;
   esphome::api::HomeassistantActionRequest req;
-  if (!ha_action_begin(req, service, false, value_key && value ? 2 : 1)) return;
+  if (!ha_action_begin(req, service, false, value_key && value ? 2 : 1)) return false;
   ha_action_add_entity(req, entity_id);
   if (value_key && value) {
     ha_action_add_data(req, value_key, value);
   }
-  ha_action_send(req);
+  return ha_action_send(req);
+}
+
+inline void send_media_shuffle_action(const std::string &entity_id,
+                                      bool enabled) {
+  send_media_player_action(
+    entity_id, "media_player.shuffle_set", "shuffle",
+    enabled ? "true" : "false");
+}
+
+inline void send_media_repeat_action(
+    const std::string &entity_id,
+    espcontrol::media::RepeatMode mode) {
+  const char *value = espcontrol::media::repeat_mode_value(mode);
+  if (!value) return;
+  send_media_player_action(
+    entity_id, "media_player.repeat_set", "repeat", value);
 }
 
 inline void send_media_volume_action(const std::string &entity_id, int value) {
@@ -669,14 +710,28 @@ inline void send_media_volume_action(const std::string &entity_id, int value) {
   send_media_player_action(entity_id, "media_player.volume_set", "volume_level", buf);
 }
 
-inline void send_media_seek_action(const std::string &entity_id, int value, float duration) {
-  if (duration <= 0.0f) return;
+inline void send_media_volume_command(
+    const std::string &entity_id,
+    const espcontrol::media::VolumeCommand &command) {
+  using espcontrol::media::VolumeCommandKind;
+  if (command.kind == VolumeCommandKind::SET_ABSOLUTE) {
+    send_media_volume_action(entity_id, command.value);
+  } else if (command.kind == VolumeCommandKind::STEP_DOWN) {
+    send_media_player_action(entity_id, "media_player.volume_down");
+  } else if (command.kind == VolumeCommandKind::STEP_UP) {
+    send_media_player_action(entity_id, "media_player.volume_up");
+  }
+}
+
+inline bool send_media_seek_action(const std::string& entity_id, int value, float duration) {
+  if (duration <= 0.0f) return false;
   if (value < 0) value = 0;
   if (value > 100) value = 100;
-  int seconds = (int)((duration * value / 100.0f) + 0.5f);
+  int seconds;
+  if (!espcontrol::media::seek_seconds(duration, static_cast<uint8_t>(value), seconds)) return false;
   char buf[16];
   snprintf(buf, sizeof(buf), "%d", seconds);
-  send_media_player_action(entity_id, "media_player.media_seek", "seek_position", buf);
+  return send_media_player_action(entity_id, "media_player.media_seek", "seek_position", buf);
 }
 
 inline void send_media_source_action(const std::string &entity_id,
@@ -685,27 +740,30 @@ inline void send_media_source_action(const std::string &entity_id,
   send_media_player_action(entity_id, "media_player.select_source", "source", source.c_str());
 }
 
-inline void send_media_playback_action(const std::string &entity_id,
-                                       const std::string &mode) {
-  if (entity_id.empty()) return;
-  send_media_player_action(entity_id, media_service_for_mode(mode));
+inline bool send_media_playback_action(const std::string& entity_id, const std::string& mode) {
+  if (entity_id.empty()) return false;
+  return send_media_player_action(entity_id, media_service_for_mode(mode));
 }
 
 inline uint32_t next_media_playlist_call_id() {
+#ifdef ESPCONTROL_SDK_HA_ACTION_IDS
+  return ha_next_sdk_action_response_call_id();
+#else
   static uint32_t call_id = 400000;
   return call_id++;
+#endif
 }
 
-inline void send_media_playlist_action(const ParsedCfg &p) {
-  if (p.entity.empty()) return;
-  std::string content_id = cfg_option_value(p.options, MEDIA_PLAYLIST_CONTENT_ID_OPTION);
+inline bool send_media_playlist_action(const ParsedCfg& p) {
+  if (p.entity.empty()) return false;
+  const auto config = espcontrol::media::decode_config_v1(p);
+  const std::string &content_id = config.playlist_content_id;
   if (content_id.empty()) {
     ESP_LOGW("media", "Playlist button for %s has no media content ID", p.entity.c_str());
-    return;
+    return false;
   }
-  std::string content_type = cfg_option_value(p.options, MEDIA_PLAYLIST_CONTENT_TYPE_OPTION);
-  if (content_type.empty()) content_type = "playlist";
-  std::string player_source = cfg_option_value(p.options, MEDIA_PLAYLIST_PLAYER_SOURCE_OPTION);
+  const std::string &content_type = config.playlist_content_type;
+  const std::string &player_source = config.playlist_player_source;
   ESP_LOGI("media", "Playlist button: entity=%s content_type=%s content_id=%s playback_device=%s",
            p.entity.c_str(), content_type.c_str(), content_id.c_str(),
            player_source.empty() ? "(none)" : player_source.c_str());
@@ -735,7 +793,7 @@ inline void send_media_playlist_action(const ParsedCfg &p) {
   }
   esphome::api::HomeassistantActionRequest req;
   uint32_t play_call_id = next_media_playlist_call_id();
-  if (!ha_action_begin(req, "media_player.play_media", false, 3, play_call_id)) return;
+  if (!ha_action_begin(req, "media_player.play_media", false, 3, play_call_id)) return false;
   ha_action_add_entity(req, p.entity);
   ha_action_add_data(req, "media_content_id", content_id.c_str());
   ha_action_add_data(req, "media_content_type", content_type.c_str());
@@ -754,7 +812,9 @@ inline void send_media_playlist_action(const ParsedCfg &p) {
     });
   if (!ha_action_send(req)) {
     ha_cancel_action_response_callback(req.call_id, "send failed");
+    return false;
   }
+  return true;
 }
 
 inline bool media_fast_press_mode(const std::string &mode) {
@@ -774,11 +834,40 @@ inline bool media_fast_press_consume(int slot_num) {
   return sent;
 }
 
+namespace espcontrol::cards {
+inline bool weather_driver_shows_forecast(const ParsedCfg &config);
+}
+
+inline bool button_press_opens_modal(const ParsedCfg &config, lv_obj_t *button) {
+  const auto context = card_runtime_context(config);
+  if (card_runtime_main_click_opens_modal(context)) return true;
+  if (espcontrol::cards::weather_driver_shows_forecast(config)) return true;
+
+  using Driver = espcontrol::card_runtime::CardDriverId;
+  if (context.runtime.driver == Driver::ACTION) {
+    return action_script_confirmation_enabled(config);
+  }
+  if (context.runtime.driver == Driver::TOGGLE && button &&
+      !is_button_entity(config.entity)) {
+    return switch_confirmation_required(
+      config, lv_obj_has_state(button, LV_STATE_CHECKED));
+  }
+  return false;
+}
+
+inline void handle_button_click(const std::string &cfg, int slot_num,
+                                lv_obj_t *btn_obj);
+
 inline void handle_button_press(const std::string &cfg, int slot_num,
                                 lv_obj_t *btn_obj) {
-  (void) btn_obj;
+  if (espcontrol::screensaver_pin().locked()) return;
   if (slot_num <= 0 || slot_num > MAX_GRID_SLOTS) return;
   ParsedCfg p = parse_cfg(cfg);
+  if (btn_obj && (p.type == "subpage" || button_press_opens_modal(p, btn_obj))) {
+    consume_navigation_touch(btn_obj);
+    handle_button_click(cfg, slot_num, btn_obj);
+    return;
+  }
   if (p.type != "media") return;
   std::string mode = media_card_mode(p.sensor);
   if (!media_fast_press_mode(mode) || p.entity.empty()) return;
@@ -792,6 +881,7 @@ struct MediaVolumeCtx;
 inline void media_volume_open_modal(MediaVolumeCtx *ctx);
 struct MediaControlCtx;
 inline void media_control_open_modal(MediaControlCtx *ctx);
+inline MediaControlCtx *grid_media_control_runtime_for_owner(lv_obj_t *owner);
 struct ClimateControlCtx;
 inline void climate_control_open_modal(ClimateControlCtx *ctx);
 struct ImageCardCtx;
@@ -799,9 +889,6 @@ inline void image_card_open_modal(ImageCardCtx *ctx);
 inline void switch_confirmation_open_modal(const ParsedCfg &p, lv_obj_t *btn_obj, bool turn_on);
 struct OptionSelectCtx;
 inline void option_select_open_modal(OptionSelectCtx *ctx);
-struct TodoCardCtx;
-inline bool todo_card_context_valid(TodoCardCtx *ctx);
-inline void todo_card_open_modal(TodoCardCtx *ctx);
 struct AlarmCardCtx;
 inline void alarm_card_open_page(AlarmCardCtx *ctx);
 inline bool alarm_card_context_valid(AlarmCardCtx *ctx);
@@ -817,162 +904,80 @@ inline void cover_control_open_modal(CoverControlCtx *ctx);
 struct LightControlCtx;
 inline void light_control_open_modal(LightControlCtx *ctx);
 
+namespace espcontrol::cards {
+inline bool weather_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+inline bool timer_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+inline bool basic_action_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config,
+    int slot_number, lv_obj_t *button);
+inline bool numeric_selectable_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+inline bool cleaning_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+inline bool access_cover_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+inline bool cover_modal_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+inline bool navigation_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+inline bool image_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+inline bool wifi_qr_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+inline bool light_control_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+inline bool fan_control_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+inline bool climate_control_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+inline bool alarm_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+inline bool media_driver_handle_main_click(
+    const Context &context, const ParsedCfg &config, lv_obj_t *button);
+}
+
 // Handle a main-grid button press: dispatch push event, subpage nav,
 // slider toggle, or entity toggle based on the config string.
 inline void handle_button_click(const std::string &cfg, int slot_num,
                                 lv_obj_t *btn_obj) {
+  if (espcontrol::screensaver_pin().locked()) return;
   (void) btn_obj;
   if (media_fast_press_consume(slot_num)) return;
   ParsedCfg p = parse_cfg(cfg);
+  const auto context = card_runtime_context(p);
   ESP_LOGI("button", "Main button %d clicked: type=%s entity=%s mode=%s label=%s",
            slot_num, p.type.c_str(), p.entity.c_str(), p.sensor.c_str(), p.label.c_str());
-  if (p.type == "sensor" || p.type == "text_sensor" || p.type == "local_sensor" ||
-      p.type == "door_window" ||
-      p.type == "presence" ||
-      p.type == "calendar" || p.type == "clock" || p.type == "timezone" ||
-      p.type == "weather_forecast") return;
-  if (p.type == "screen_lock") {
-    screen_lock_toggle();
-  } else if (p.type == "push") {
-    std::string label = p.label;
-    if (label.empty()) {
-      char buf[16];
-      snprintf(buf, sizeof(buf), "Push %d", slot_num);
-      label = buf;
-    }
-    esphome::api::HomeassistantActionRequest req;
-    if (!ha_action_begin(req, "esphome.push_button_pressed", true, 2)) return;
-    ha_action_add_data(req, "label", label.c_str());
-    char slot_buf[8];
-    snprintf(slot_buf, sizeof(slot_buf), "%d", slot_num);
-    ha_action_add_data(req, "slot", slot_buf);
-    ha_action_send(req);
-  } else if (p.type == "subpage") {
-    lv_obj_t *sub_scr = (lv_obj_t *)lv_obj_get_user_data(btn_obj);
-    if (sub_scr)
-      lv_scr_load_anim(sub_scr, LV_SCR_LOAD_ANIM_NONE, 0, 0, false);
-  } else if (p.type == "alarm") {
-    AlarmCardCtx *ctx = (AlarmCardCtx *)lv_obj_get_user_data(btn_obj);
-    if (alarm_card_context_valid(ctx)) alarm_card_open_page(ctx);
-  } else if (p.type == "alarm_action") {
-    AlarmActionCtx *ctx = (AlarmActionCtx *)lv_obj_get_user_data(btn_obj);
-    if (alarm_action_context_valid(ctx)) alarm_action_activate(ctx);
-  } else if (fan_non_speed_card_type(p.type)) {
-    FanCardCtx *ctx = (FanCardCtx *)lv_obj_get_user_data(btn_obj);
-    if (ctx) fan_card_handle_click(ctx);
-  } else if (p.type == "fan_control") {
-    FanCardCtx *ctx = (FanCardCtx *)lv_obj_get_user_data(btn_obj);
-    if (ctx) fan_control_open_modal(ctx);
-  } else if (p.type == "cover" && cover_modal_mode(p.sensor)) {
-    CoverControlCtx *ctx = (CoverControlCtx *)lv_obj_get_user_data(btn_obj);
-    if (ctx) cover_control_open_modal(ctx);
-  } else if (p.type == "light_control") {
-    LightControlCtx *ctx = (LightControlCtx *)lv_obj_get_user_data(btn_obj);
-    if (ctx) light_control_open_modal(ctx);
-  } else if (p.type == "garage") {
-    if (garage_command_mode(p.sensor)) {
-      send_cover_command_action(p);
-    } else if (!p.entity.empty()) {
-      set_card_checked_state(btn_obj, true);
-      send_toggle_action(p.entity);
-    }
-  } else if (p.type == "gate") {
-    if (gate_command_mode(p.sensor)) {
-      send_cover_command_action(p);
-    } else if (!p.entity.empty()) {
-      set_card_checked_state(btn_obj, true);
-      send_toggle_action(p.entity);
-    }
-  } else if (p.type == "lock") {
-    if (lock_command_mode(p.sensor)) {
-      send_lock_command_action(p);
-    } else {
-      LockCardCtx *ctx = (LockCardCtx *)lv_obj_get_user_data(btn_obj);
-      if (ctx) send_lock_action(ctx);
-      else send_lock_action(p.entity, "");
-    }
-  } else if (p.type == "cover" && cover_command_mode(p.sensor)) {
-    CoverCommandCtx *ctx = (CoverCommandCtx *)lv_obj_get_user_data(btn_obj);
-    if (ctx) send_cover_command_action(*ctx);
-    else send_cover_command_action(p);
-  } else if (p.type == "cover" && cover_toggle_mode(p.sensor)) {
-    if (!p.entity.empty()) {
-      set_card_checked_state(btn_obj, true);
-      send_toggle_action(p.entity);
-    }
-  } else if (p.type == "internal") {
-    if (!p.entity.empty()) send_internal_relay_action(p);
-  } else if (p.type == "local" || action_card_local_action(p)) {
-    if (!p.entity.empty()) send_local_action(p.entity);
-  } else if (p.type == "action") {
-    if (action_card_option_select(p)) {
-      OptionSelectCtx *ctx = (OptionSelectCtx *)lv_obj_get_user_data(btn_obj);
-      if (ctx) option_select_open_modal(ctx);
-    } else if (action_script_confirmation_enabled(p) && btn_obj) {
-      switch_confirmation_open_modal(p, btn_obj, false);
-    } else {
-      send_action_card_action(p);
-    }
-  } else if (p.type == "vacuum") {
-    VacuumCardCtx *ctx = (VacuumCardCtx *)lv_obj_get_user_data(btn_obj);
-    if (ctx) {
-      send_vacuum_card_action(ctx);
-    } else if (!vacuum_card_read_only(p)) {
-      VacuumCardCtx fallback;
-      fallback.entity_id = p.entity;
-      fallback.mode = vacuum_card_mode(p.sensor);
-      fallback.area_id = p.unit;
-      send_vacuum_card_action(&fallback);
-    }
-  } else if (p.type == "lawn_mower") {
-    LawnMowerCardCtx *ctx = (LawnMowerCardCtx *)lv_obj_get_user_data(btn_obj);
-    if (ctx) {
-      send_lawn_mower_card_action(ctx);
-    } else if (!lawn_mower_card_read_only(p)) {
-      LawnMowerCardCtx fallback;
-      fallback.entity_id = p.entity;
-      fallback.mode = lawn_mower_card_mode(p.sensor);
-      send_lawn_mower_card_action(&fallback);
-    }
-  } else if (p.type == "webhook") {
-    send_webhook_action(p);
-  } else if (p.type == "todo") {
-    TodoCardCtx *ctx = (TodoCardCtx *)lv_obj_get_user_data(btn_obj);
-    if (todo_card_context_valid(ctx)) todo_card_open_modal(ctx);
-  } else if (p.type == "media") {
-    std::string mode = media_card_mode(p.sensor);
-    if (mode == "control_modal") {
-      MediaControlCtx *ctx = (MediaControlCtx *)lv_obj_get_user_data(btn_obj);
-      if (ctx) media_control_open_modal(ctx);
-    } else if (mode == "volume") {
-      MediaVolumeCtx *ctx = (MediaVolumeCtx *)lv_obj_get_user_data(btn_obj);
-      if (ctx) media_volume_open_modal(ctx);
-    } else if (mode == "playlist") {
-      send_media_playlist_action(p);
-    } else if (mode == "now_playing" && p.precision == "play_pause") {
-      send_media_playback_action(p.entity, "play_pause");
-    } else if (media_playback_button_mode(mode)) {
-      send_media_playback_action(p.entity, mode);
-    }
-  } else if (climate_card_type(p.type)) {
-    ClimateControlCtx *ctx = (ClimateControlCtx *)lv_obj_get_user_data(btn_obj);
-    if (ctx) climate_control_open_modal(ctx);
-  } else if (p.type == "image") {
-    ImageCardCtx *ctx = (ImageCardCtx *)lv_obj_get_user_data(btn_obj);
-    if (ctx) image_card_open_modal(ctx);
-  } else if (p.type == "light_temperature") {
-    // Tap does nothing; only dragging the slider sends commands.
-  } else if (brightness_slider_type(p.type) || p.type == "cover") {
-    if (!p.entity.empty()) send_slider_action(p.entity, -1, cover_tilt_mode(p.sensor));
-  } else {
-    if (!p.entity.empty()) {
-      bool currently_on = btn_obj && lv_obj_has_state(btn_obj, LV_STATE_CHECKED);
-      if (switch_confirmation_required(p, currently_on) && btn_obj &&
-          !is_button_entity(p.entity)) {
-        switch_confirmation_open_modal(p, btn_obj, !currently_on);
-      } else {
-        send_toggle_action(p.entity);
-      }
-    }
-  }
+  if (card_runtime_passive(context)) return;
+  if (espcontrol::cards::weather_driver_handle_main_click(context, p, btn_obj)) return;
+  if (espcontrol::cards::timer_driver_handle_main_click(context, p, btn_obj)) return;
+  if (espcontrol::cards::basic_action_driver_handle_main_click(
+        context, p, slot_num, btn_obj)) return;
+  if (espcontrol::cards::numeric_selectable_driver_handle_main_click(
+        context, p, btn_obj)) return;
+  if (espcontrol::cards::cleaning_driver_handle_main_click(
+        context, p, btn_obj)) return;
+  if (espcontrol::cards::access_cover_driver_handle_main_click(
+        context, p, btn_obj)) return;
+  if (espcontrol::cards::cover_modal_driver_handle_main_click(
+        context, p, btn_obj)) return;
+  if (espcontrol::cards::navigation_driver_handle_main_click(
+        context, p, btn_obj)) return;
+  if (espcontrol::cards::image_driver_handle_main_click(
+        context, p, btn_obj)) return;
+  if (espcontrol::cards::wifi_qr_driver_handle_main_click(
+        context, p, btn_obj)) return;
+  if (espcontrol::cards::light_control_driver_handle_main_click(
+        context, p, btn_obj)) return;
+  if (espcontrol::cards::fan_control_driver_handle_main_click(
+        context, p, btn_obj)) return;
+  if (espcontrol::cards::climate_control_driver_handle_main_click(
+        context, p, btn_obj)) return;
+  if (espcontrol::cards::alarm_driver_handle_main_click(
+        context, p, btn_obj)) return;
+  if (espcontrol::cards::media_driver_handle_main_click(
+        context, p, btn_obj)) return;
+  ESP_LOGE("card_runtime", "Card has no main-grid action driver: type=%s",
+           p.type.c_str());
 }

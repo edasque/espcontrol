@@ -37,12 +37,12 @@ button:
         widgets:
           - label:
               text_font: $sensor_value_font
-              text_color: $button_text_color
+              text_color: $theme_text_primary_color
               id: button_${num}_sensor_label
               text: "--"
           - label:
               text_font: $unit_font
-              text_color: $button_text_color
+              text_color: $theme_text_primary_color
               id: button_${num}_unit_label
               text: ""
               pad_bottom: 6
@@ -70,9 +70,11 @@ button:
         else:
           - if:
               condition:
-                lambda: 'return !(id(display_asleep) || id(screen_schedule_asleep) || id(screensaver_display_off_active) || id(screensaver_dimmed_active) || id(cover_art_screensaver_active));'
+                lambda: |-
+                  return id(espcontrol_app).display().target_mode_is(
+                      espcontrol::DisplayMode::ACTIVE);
               then:
-                - lambda: 'handle_button_press(id(button_${num}_config).state, ${num}, id(button_${num}));'
+                - lambda: 'if (!espcontrol::pooled_application_selected()) handle_button_press(id(button_${num}_config).state, ${num}, id(button_${num}));'
   on_short_click:
     - if:
         condition:
@@ -86,11 +88,13 @@ button:
         else:
           - if:
               condition:
-                lambda: 'return id(display_asleep) || id(screen_schedule_asleep) || id(screensaver_display_off_active) || id(screensaver_dimmed_active) || id(cover_art_screensaver_active);'
+                lambda: |-
+                  return !id(espcontrol_app).display().target_mode_is(
+                      espcontrol::DisplayMode::ACTIVE);
               then:
                 - script.execute: screensaver_wake
               else:
-                - lambda: 'handle_button_click(id(button_${num}_config).state, ${num}, id(button_${num}));'
+                - lambda: 'if (!espcontrol::pooled_application_selected()) handle_button_click(id(button_${num}_config).state, ${num}, id(button_${num}));'
   on_long_press:
     - if:
         condition:
@@ -104,10 +108,13 @@ button:
         else:
           - if:
               condition:
-                lambda: 'return id(display_asleep) || id(screen_schedule_asleep) || id(screensaver_display_off_active) || id(screensaver_dimmed_active) || id(cover_art_screensaver_active);'
+                lambda: |-
+                  return !id(espcontrol_app).display().target_mode_is(
+                      espcontrol::DisplayMode::ACTIVE);
               then:
                 - script.execute: screensaver_wake
               else:
                 - lambda: |-
                     ESP_LOGD("button", "Treating grid card long press as normal tap for slot ${num}");
-                    handle_button_click(id(button_${num}_config).state, ${num}, id(button_${num}));
+                    if (!espcontrol::pooled_application_selected())
+                      handle_button_click(id(button_${num}_config).state, ${num}, id(button_${num}));

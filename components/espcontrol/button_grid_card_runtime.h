@@ -5,13 +5,206 @@
 // through this helper.
 
 #include "button_grid_contract_generated.h"
+#include "button_grid_card_registry.h"
+
+namespace espcontrol::cards {
+
+enum class Surface : uint8_t {
+  MAIN_GRID,
+  SUBPAGE,
+};
+
+struct Context {
+  espcontrol::card_runtime::CardRuntimeSpec runtime;
+  Family family = Family::UNKNOWN;
+  Surface surface = Surface::MAIN_GRID;
+  bool known = false;
+  bool allow_in_subpage = false;
+};
+
+inline Family family_for_runtime_type(espcontrol::card_runtime::CardTypeId type) {
+  using Type = espcontrol::card_runtime::CardTypeId;
+  switch (type) {
+    case Type::SWITCH:
+    case Type::LIGHT_SWITCH: return Family::TOGGLE;
+    case Type::ACTION: return Family::ACTION;
+    case Type::VACUUM: return Family::VACUUM;
+    case Type::LAWN_MOWER: return Family::MOWER;
+    case Type::ALARM: return Family::ALARM;
+    case Type::ALARM_ACTION: return Family::ALARM_ACTION;
+    case Type::TIMER: return Family::TIMER;
+    case Type::FLIGHTS: return Family::FLIGHTS;
+    case Type::CALENDAR:
+    case Type::CLOCK:
+    case Type::TIMEZONE: return Family::DATE_TIME;
+    case Type::CLIMATE:
+    case Type::CLIMATE_CONTROL: return Family::CLIMATE;
+    case Type::COVER: return Family::COVER;
+    case Type::DOOR_WINDOW:
+    case Type::PRESENCE: return Family::OCCUPANCY;
+    case Type::FAN_DIRECTION:
+    case Type::FAN_OSCILLATE:
+    case Type::FAN_PRESET:
+    case Type::FAN_SPEED:
+    case Type::FAN_CONTROL:
+    case Type::FAN_SWITCH: return Family::FAN;
+    case Type::GARAGE:
+    case Type::GATE:
+    case Type::LOCK: return Family::ACCESS;
+    case Type::IMAGE: return Family::IMAGE;
+    case Type::WIFI_QR:
+    case Type::WIFI_QR_CARD: return Family::WIFI_QR;
+    case Type::GPIO_RELAY:
+    case Type::INTERNAL: return Family::INTERNAL;
+    case Type::LIGHT_CONTROL: return Family::LIGHT_CONTROL;
+    case Type::LIGHT_TEMPERATURE: return Family::LIGHT_TEMPERATURE;
+    case Type::LOCAL_SENSOR: return Family::LOCAL_SENSOR;
+    case Type::MEDIA: return Family::MEDIA;
+    case Type::OPTION_SELECT: return Family::OPTION_SELECT;
+    case Type::PUSH: return Family::PUSH;
+    case Type::SCREEN_LOCK: return Family::SCREEN_LOCK;
+    case Type::SCREENSAVER: return Family::SCREENSAVER;
+    case Type::SENSOR: return Family::SENSOR;
+    case Type::SLIDER:
+    case Type::LIGHT_BRIGHTNESS: return Family::SLIDER;
+    case Type::SOLAR: return Family::SOLAR;
+    case Type::HA_CALENDAR: return Family::HA_CALENDAR;
+    case Type::SUBPAGE: return Family::SUBPAGE;
+    case Type::WEATHER:
+    case Type::WEATHER_FORECAST: return Family::WEATHER;
+    case Type::WEBHOOK: return Family::WEBHOOK;
+    default: return Family::UNKNOWN;
+  }
+}
+
+// Generated metadata selects a handwritten driver here; it never carries card
+// behavior.
+class CardRuntimeRegistryService {
+ public:
+  Context context_for(const std::string &type, const std::string &mode,
+                      Surface surface = Surface::MAIN_GRID) const {
+    using namespace espcontrol::card_runtime;
+    Context context;
+    context.runtime = card_runtime_spec(card_type_id(type));
+    context.runtime.driver = resolve_card_driver(context.runtime.type, mode);
+    context.family = family_for_runtime_type(context.runtime.type);
+    context.surface = surface;
+    context.known = context.runtime.type != CardTypeId::UNKNOWN;
+    context.allow_in_subpage = has_capability(context.runtime, CAPABILITY_SUBPAGE);
+    return context;
+  }
+
+  Registration registration_for(const std::string &type) const {
+    const Context context = context_for(type, "");
+    return registration(context.family, context.known, context.allow_in_subpage);
+  }
+};
+
+// The application core binds its owned registry during setup. Existing card
+// helpers continue to use this accessor while callers migrate to the explicit
+// core service. The local fallback keeps standalone parsing and host tests
+// independent of ESPHome application setup.
+inline const CardRuntimeRegistryService *&card_runtime_registry_binding() {
+  static const CardRuntimeRegistryService *service = nullptr;
+  return service;
+}
+
+inline void set_card_runtime_registry_service(
+    const CardRuntimeRegistryService *service) {
+  card_runtime_registry_binding() = service;
+}
+
+inline const CardRuntimeRegistryService &card_runtime_registry_service() {
+  if (const CardRuntimeRegistryService *service =
+          card_runtime_registry_binding()) {
+    return *service;
+  }
+  static const CardRuntimeRegistryService service;
+  return service;
+}
+
+inline Context context_for(const std::string &type, const std::string &mode,
+                           Surface surface = Surface::MAIN_GRID) {
+  return card_runtime_registry_service().context_for(type, mode, surface);
+}
+
+}  // namespace espcontrol::cards
+
+template<typename Config>
+inline auto card_runtime_context(
+    const Config &config,
+    espcontrol::cards::Surface surface = espcontrol::cards::Surface::MAIN_GRID)
+    -> decltype((void) config.type, (void) config.sensor,
+                espcontrol::cards::Context()) {
+  return espcontrol::cards::context_for(config.type, config.sensor, surface);
+}
+
+inline espcontrol::cards::Context card_runtime_context(
+    const std::string &type,
+    espcontrol::cards::Surface surface = espcontrol::cards::Surface::MAIN_GRID) {
+  return espcontrol::cards::context_for(type, "", surface);
+}
+
+inline espcontrol::cards::Registration card_runtime_registration(const std::string &type) {
+  return espcontrol::cards::card_runtime_registry_service().registration_for(type);
+}
+
+inline espcontrol::cards::Family card_runtime_family(const std::string &type) {
+  return card_runtime_context(type).family;
+}
+
+inline bool card_runtime_has_capability(
+    const espcontrol::cards::Context &context,
+    espcontrol::card_runtime::CardCapabilityFlag capability) {
+  return espcontrol::card_runtime::has_capability(context.runtime, capability);
+}
+
+inline bool card_runtime_information_only(const espcontrol::cards::Context &context) {
+  return card_runtime_has_capability(
+      context, espcontrol::card_runtime::CAPABILITY_INFORMATION_ONLY);
+}
+
+inline bool card_runtime_passive(const espcontrol::cards::Context &context) {
+  return card_runtime_information_only(context) &&
+         !card_runtime_has_capability(
+             context, espcontrol::card_runtime::CAPABILITY_ACTIONS);
+}
+
+// Opening a modal replaces the main card immediately, so a separate pressed
+// repaint of that card only adds work and makes the action feel slower. Keep
+// this limited to main-grid routes that actually present an overlay; toggles,
+// sliders, and transport actions retain their ordinary pressed feedback.
+inline bool card_runtime_main_click_opens_modal(
+    const espcontrol::cards::Context &context) {
+  using Driver = espcontrol::card_runtime::CardDriverId;
+  using Type = espcontrol::card_runtime::CardTypeId;
+  switch (context.runtime.driver) {
+    case Driver::ALARM:
+    case Driver::CLIMATE:
+    case Driver::COVER_MODAL:
+    case Driver::FAN_CONTROL:
+    case Driver::IMAGE:
+    case Driver::WIFI_QR:
+    case Driver::LIGHT_CONTROL:
+    case Driver::MEDIA_CONTROL:
+    case Driver::MEDIA_GROUP:
+    case Driver::MEDIA_VOLUME:
+    case Driver::MEDIA_COVER_ART:
+    case Driver::OPTION_SELECT:
+      return true;
+    case Driver::FAN:
+      return context.runtime.type == Type::FAN_PRESET;
+    default:
+      return false;
+  }
+}
 
 inline const char *card_runtime_label(const std::string &type) {
   return card_contract_card_label(type);
 }
 
 inline bool card_runtime_allow_in_subpage(const std::string &type) {
-  return card_contract_allow_in_subpage(type);
+  return card_runtime_context(type).allow_in_subpage;
 }
 
 inline std::string card_runtime_subpage_type_from_code(const std::string &code) {
@@ -70,6 +263,18 @@ constexpr const char *card_runtime_option_name_state_output_2() {
   return CARD_CONTRACT_OPTION_NAME_STATE_OUTPUT_2;
 }
 
+constexpr const char *card_runtime_option_name_time_unit() {
+  return CARD_CONTRACT_OPTION_NAME_TIME_UNIT;
+}
+
+constexpr const char *card_runtime_option_name_threshold_colors() {
+  return CARD_CONTRACT_OPTION_NAME_THRESHOLD_COLORS;
+}
+
+constexpr const char *card_runtime_option_name_color_rules() {
+  return CARD_CONTRACT_OPTION_NAME_COLOR_RULES;
+}
+
 constexpr const char *card_runtime_option_name_state_low_label() {
   return CARD_CONTRACT_OPTION_NAME_STATE_LOW_LABEL;
 }
@@ -90,12 +295,16 @@ constexpr const char *card_runtime_option_name_image_modal_mode() {
   return CARD_CONTRACT_OPTION_NAME_IMAGE_MODAL_MODE;
 }
 
-constexpr const char *card_runtime_option_name_image_refresh() {
-  return CARD_CONTRACT_OPTION_NAME_IMAGE_REFRESH;
+constexpr const char *card_runtime_option_name_media_cover_art() {
+  return CARD_CONTRACT_OPTION_NAME_MEDIA_COVER_ART;
 }
 
-constexpr const char *card_runtime_option_name_image_refresh_mode() {
-  return CARD_CONTRACT_OPTION_NAME_IMAGE_REFRESH_MODE;
+constexpr const char *card_runtime_option_name_cover_art_details() {
+  return CARD_CONTRACT_OPTION_NAME_COVER_ART_DETAILS;
+}
+
+constexpr const char *card_runtime_option_name_cover_art_secondary_entity() {
+  return CARD_CONTRACT_OPTION_NAME_COVER_ART_SECONDARY_ENTITY;
 }
 
 constexpr const char *card_runtime_option_name_light_tabs() {
@@ -108,6 +317,10 @@ constexpr const char *card_runtime_option_name_cover_tabs() {
 
 constexpr const char *card_runtime_option_name_fan_tabs() {
   return CARD_CONTRACT_OPTION_NAME_FAN_TABS;
+}
+
+constexpr const char *card_runtime_option_name_fan_light_entity() {
+  return CARD_CONTRACT_OPTION_NAME_FAN_LIGHT_ENTITY;
 }
 
 constexpr const char *card_runtime_option_name_label_display() {
@@ -126,6 +339,18 @@ constexpr const char *card_runtime_option_name_volume_max() {
   return CARD_CONTRACT_OPTION_NAME_VOLUME_MAX;
 }
 
+constexpr const char *card_runtime_option_name_media_tabs() {
+  return CARD_CONTRACT_OPTION_NAME_MEDIA_TABS;
+}
+
+constexpr const char *card_runtime_option_name_power_entity() {
+  return CARD_CONTRACT_OPTION_NAME_POWER_ENTITY;
+}
+
+constexpr const char *card_runtime_option_name_speaker_group_entity() {
+  return CARD_CONTRACT_OPTION_NAME_SPEAKER_GROUP_ENTITY;
+}
+
 constexpr const char *card_runtime_option_name_playlist_content_id() {
   return CARD_CONTRACT_OPTION_NAME_PLAYLIST_CONTENT_ID;
 }
@@ -136,6 +361,9 @@ constexpr const char *card_runtime_option_name_playlist_content_type() {
 
 constexpr const char *card_runtime_option_name_playlist_player_source() {
   return CARD_CONTRACT_OPTION_NAME_PLAYLIST_PLAYER_SOURCE;
+}
+constexpr const char *card_runtime_option_name_playlist_player_label() {
+  return CARD_CONTRACT_OPTION_NAME_PLAYLIST_PLAYER_LABEL;
 }
 
 inline bool card_runtime_large_numbers_supported(const std::string &type,
@@ -325,6 +553,14 @@ inline bool card_runtime_light_control_tab_valid(const std::string &tab) {
   return card_contract_light_control_tab_valid(tab);
 }
 
+inline const char *card_runtime_supporting_information_default(std::string_view type) {
+  if (type == "light_control") return CARD_CONTRACT_LIGHT_CONTROL_SUPPORTING_INFORMATION_DEFAULT;
+  if (type == "fan_control") return CARD_CONTRACT_FAN_CONTROL_SUPPORTING_INFORMATION_DEFAULT;
+  if (type == "timer") return CARD_CONTRACT_TIMER_SUPPORTING_INFORMATION_DEFAULT;
+  if (type == "media") return CARD_CONTRACT_MEDIA_SUPPORTING_INFORMATION_DEFAULT;
+  return "";
+}
+
 inline const char *card_runtime_light_control_tabs_default() {
   return CARD_CONTRACT_LIGHT_CONTROL_TABS_DEFAULT;
 }
@@ -377,7 +613,7 @@ inline bool card_runtime_weather_forecast_precision(const std::string &precision
 }
 
 inline std::string card_runtime_vacuum_mode(const std::string &mode) {
-  if (mode == "status" || mode == "start_stop" || mode == "dock" ||
+  if (mode == "status" || mode == "start_stop" || mode == "start_dock" || mode == "dock" ||
       mode == "pause_resume" || mode == "clean_spot" || mode == "locate" ||
       mode == "clean_area") {
     return mode;
@@ -389,7 +625,13 @@ inline std::string card_runtime_vacuum_mode(const std::string &mode) {
 
 inline bool card_runtime_vacuum_state_mode(const std::string &mode) {
   std::string normalized = card_runtime_vacuum_mode(mode);
-  return normalized == "status" || normalized == "start_stop" || normalized == "pause_resume";
+  return normalized == "status" || normalized == "start_stop" || normalized == "start_dock" || normalized == "pause_resume";
+}
+
+inline const char *card_runtime_vacuum_start_dock_service(const std::string &state) {
+  if (state == "cleaning") return "vacuum.return_to_base";
+  if (state == "docked" || state == "idle" || state == "paused") return "vacuum.start";
+  return nullptr;
 }
 
 inline const char *card_runtime_vacuum_default_icon_name(const std::string &mode) {

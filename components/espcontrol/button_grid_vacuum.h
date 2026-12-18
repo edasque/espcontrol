@@ -1,11 +1,14 @@
 #pragma once
 
+#include "lvgl_object_flags.h"
+
 // Internal implementation detail for button_grid.h. Include button_grid.h from device YAML.
 
 struct VacuumCardCtx {
   lv_obj_t *btn = nullptr;
   lv_obj_t *icon_lbl = nullptr;
   lv_obj_t *text_lbl = nullptr;
+  const char *configured_icon = nullptr;
   std::string entity_id;
   std::string mode;
   std::string state;
@@ -48,6 +51,7 @@ inline const char *vacuum_card_default_icon_name(const std::string &mode) {
 inline const char *vacuum_card_mode_label(const std::string &mode) {
   std::string normalized = vacuum_card_mode(mode);
   if (normalized == "status") return "Vacuum";
+  if (normalized == "start_dock") return "Start / Dock";
   if (normalized == "dock") return "Dock";
   if (normalized == "pause_resume") return "Pause";
   if (normalized == "clean_spot") return "Spot Clean";
@@ -86,12 +90,12 @@ inline void setup_vacuum_card(BtnSlot &s, const ParsedCfg &p) {
   std::string label = p.label.empty()
     ? espcontrol_i18n(std::string(vacuum_card_mode_label(p.sensor)))
     : p.label;
-  lv_label_set_text(s.text_lbl, label.c_str());
-  lv_label_set_text(s.icon_lbl, vacuum_card_icon(p));
+  lv_label_set_display_text(s.text_lbl, label.c_str());
+  lv_label_set_display_text(s.icon_lbl, vacuum_card_icon(p));
   if (vacuum_card_read_only(p)) {
-    lv_obj_clear_flag(s.icon_lbl, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(s.sensor_container, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(s.btn, LV_OBJ_FLAG_CLICKABLE);
+    espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(s.icon_lbl, false);
+    espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(s.sensor_container, true);
+    espcontrol::lvgl_flags::set<LV_OBJ_FLAG_CLICKABLE>(s.btn, false);
     return;
   }
   apply_push_button_transition(s.btn);
@@ -110,6 +114,16 @@ inline VacuumCardCtx *create_vacuum_card_context(const BtnSlot &s,
     : p.label;
   ctx->area_id = p.unit;
   ctx->status_card = ctx->mode == "status";
+  // Match the editor's generated-icon set, including defaults saved by a
+  // different mode. Those values must continue following the live state.
+  const bool automatic_icon = p.icon.empty() || p.icon == "Auto" ||
+    p.icon == "Robot Vacuum" || p.icon == "Robot Vacuum Alert" ||
+    p.icon == "Robot Vacuum Off" || p.icon == "Robot Vacuum Variant" ||
+    p.icon == "Robot Vacuum Variant Alert" || p.icon == "Robot Vacuum Variant Off" ||
+    p.icon == "Vacuum" || p.icon == "Vacuum Outline";
+  if (!automatic_icon) {
+    ctx->configured_icon = find_icon(p.icon.c_str());
+  }
   return ctx;
 }
 
@@ -119,7 +133,8 @@ inline void apply_vacuum_card_state(VacuumCardCtx *ctx,
   if (!ctx) return;
   ctx->state = unavailable ? "unavailable" : std::string(state.c_str(), state.size());
   if (ctx->icon_lbl) {
-    lv_label_set_text(ctx->icon_lbl, find_icon(vacuum_state_icon_name(ctx->state)));
+    lv_label_set_display_text(ctx->icon_lbl, ctx->configured_icon
+      ? ctx->configured_icon : find_icon(vacuum_state_icon_name(ctx->state)));
   }
   if (ctx->text_lbl) {
     std::string label = ctx->status_card
@@ -179,6 +194,9 @@ inline const char *vacuum_service_for_card(const VacuumCardCtx *ctx) {
   if (!ctx) return nullptr;
   if (ctx->mode == "start_stop") {
     return ctx->state == "cleaning" ? "vacuum.stop" : "vacuum.start";
+  }
+  if (ctx->mode == "start_dock") {
+    return card_runtime_vacuum_start_dock_service(ctx->state);
   }
   if (ctx->mode == "pause_resume") {
     if (ctx->state == "cleaning") return "vacuum.pause";

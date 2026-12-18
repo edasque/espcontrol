@@ -3,9 +3,12 @@
 This directory contains internal firmware assets for icons and glyph sets. It is
 repository documentation for maintainers and is not part of the public docs site.
 
-The Material Design Icons font is committed under `common/assets/fonts/` so
-firmware builds do not depend on downloading it during ESPHome configuration.
-Keep its filename version aligned with `MDI_VERSION` in `scripts/build.py`.
+The panel and configurator use the same `fonts/espcontrol-icons.ttf` subset
+of the vendored Pictogrammers Material Design Icons font. The generator prefers
+outline artwork where the source has an outline variant. Most icons use their
+original Pictogrammers codepoints. `mdi_icon_aliases.json` maps older reserved
+identifiers to compatible Pictogrammers glyphs, so saved layouts keep their
+icon selections. Several identifiers can share artwork.
 
 ## Font style names
 
@@ -90,25 +93,18 @@ npm run check:all
 
 ## How to add an icon
 
-All button icons are defined once in [`icons.json`](icons.json) and synced to the device font list, firmware lookup table, and web UI by a script. Never edit generated icon lists directly.
+All button icons are defined once in [`icons.json`](../../product/v2/icons.json) and synced to the device font list, firmware lookup table, and web UI by a script. Never edit generated icon lists directly.
 
-## 1. Find the icon on MDI
+## 1. Choose a symbol
 
-Browse [Material Design Icons](https://materialdesignicons.com/) and note three things:
-
-| Field | Example | Where to find it |
-|-------|---------|-------------------|
-| **name** | `Ceiling Fan` | Choose a user-friendly display name |
-| **codepoint** | `F1797` | Shown on the icon detail page (hex, no `0x` prefix) |
-| **mdi** | `ceiling-fan` | The MDI class name (used as `mdi-ceiling-fan` in CSS) |
+Find the icon in [Pictogrammers Material Design Icons](https://pictogrammers.com/library/mdi/).
+Use its published slug in the catalog's `mdi` field and its published
+codepoint in the `codepoint` field. Keep existing identifiers and codepoints
+when changing artwork.
 
 ## 2. Add the entry to `icons.json`
 
-Open `common/assets/icons.json` and add an object to the `"icons"` array:
-
-```json
-{ "name": "Ceiling Fan", "codepoint": "F1797", "mdi": "ceiling-fan" }
-```
+Open `product/v2/icons.json` and add an object to the `"icons"` array.
 
 The array order determines display order in the LVGL font glyph list and the C++ lookup table. The YAML select options and JS picker sort alphabetically, so position doesn't matter for those.
 
@@ -122,17 +118,54 @@ This patches the generated icon sections in:
 
 - `common/assets/icon_glyphs.yaml` — LVGL font glyph codepoints
 - `components/espcontrol/icons.h` — C++ icon lookup table and domain defaults
-- `src/webserver/entry.js` — web UI icon picker names and domain defaults
+- `src/webserver/generated/icons.ts` — web UI icon picker names and domain defaults
 
-Run `python3 scripts/build.py` to also rebuild the generated per-device web UI bundles under `docs/public/webserver/.../www.js`.
+Regenerate the shared font with FontTools installed and rebuild the
+configurator bundle.
+
+```sh
+python3 -m pip install fonttools==4.60.2
+python3 scripts/generate_icon_font.py
+python3 scripts/build.py www
+```
 
 ## 4. Verify
 
 ```sh
 python3 scripts/build.py icons --check
+python3 scripts/generate_icon_font.py --check
 ```
 
-Exits 0 if everything is in sync. The check also compares each `icons.json` codepoint with the pinned Material Design Icons release, so the browser preview and device font cannot silently drift apart.
+The catalog check verifies published Pictogrammers codepoints and the reserved
+slots used by existing layouts. The font check regenerates the asset from the
+checked-in Pictogrammers font and compares it with the bundled subset.
+
+## Custom icons
+
+Users who compile their own firmware can use icons that are not in
+`icons.json`. They add the glyph to `font_icon_main` with
+`- id: !extend font_icon_main` in their device YAML, taking it from the full
+Material Design Icons font through `extras` because `espcontrol-icons.ttf`
+only contains the built-in set, and type the codepoint in
+the web icon picker. Cards then save the icon as `mdi:<hex codepoint>`, for
+example `mdi:F0EFA`. `find_icon()` in `components/espcontrol/icons.h` draws it
+from the compiled-in list, and `iconSlug()` in
+`src/webserver/application/ui_primitives.ts` adds a matching CSS class for
+previews. User docs: `docs/getting-started/manual-esphome-setup.md`.
+
+The picker only offers custom icons the firmware actually has. At compile
+time, `components/espcontrol/custom_icons.py` lists the glyphs in
+`font_icon_main` (top-level `glyphs` and every `extras` entry) that are not in
+the shipped glyph list `icon_glyphs.yaml`, and the
+firmware reports them in `/api/v1/capabilities` as `"icons":{"custom":[...]}`
+(hex codepoints, for example `"F0EFA"`). Official prebuilt firmware reports an
+empty list, so typed codepoints are not offered there.
+
+Codegen passes the same list to `set_custom_icon_codepoints()` in
+`components/espcontrol/custom_icon_glyphs.h` during setup, which prepares each
+glyph's text once. Lookups only read that table, so they need no locks and
+there is no limit on the number of custom icons. A well-formed codepoint the
+font lacks returns an empty string (no icon); a malformed value shows the cog.
 
 ## Domain defaults
 

@@ -1,10 +1,11 @@
 ---
-title: Enable Actions
+title: "Allow EspControl to Control Home Assistant Devices"
+titleTemplate: :title
 description:
   How to allow your EspControl touchscreen to perform Home Assistant actions so it can control lights, switches, and other devices.
 ---
 
-# Enable Actions
+# Allow EspControl to Control Home Assistant Devices
 
 EspControl needs permission to call Home Assistant actions (like toggling lights, running scripts, changing media volume, or adjusting climate targets) on your behalf. Without this, the touchscreen can display read-only information but **cards won't be able to control your devices or request forecast data**.
 
@@ -36,7 +37,7 @@ You only need to do this once per device. The setting persists across firmware u
 
 ## What If I Skip This?
 
-You won't be able to control any devices, it will be in a read-only state, and entities such as lights, switches, fans, scenes, scripts, helpers, covers, locks, media players, and climate devices won't do anything when tapped. Weather cards set to **Temperatures Today** or **Temperatures Tomorrow** also won't be able to fetch the daily forecast.
+You won't be able to control any devices, it will be in a read-only state, and entities such as lights, switches, fans, scenes, scripts, helpers, covers, locks, media players, and climate devices won't do anything when tapped. Weather cards set to **Today's Forecast**, **Tomorrow's Forecast**, or **Daily Forecast** also won't be able to fetch the daily forecast.
 
 ## Device Not Showing Up?
 

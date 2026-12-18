@@ -5,17 +5,18 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
-const { loadBundledWebSource } = require("./web_source");
+const { loadBuiltWebSource } = require("./web_source");
 
 const ROOT = path.resolve(__dirname, "..");
-const SOURCE = path.join(ROOT, "src", "webserver", "entry.js");
-const COMPAT_FIXTURES = path.join(ROOT, "compatibility", "fixtures", "product_compatibility.json");
+const SOURCE = path.join(ROOT, "src", "webserver", "entry.ts");
+const COMPAT_FIXTURES = path.join(ROOT, "product", "v2", "product_compatibility.json");
 
-function loadHooks() {
+function loadHooks(search = "") {
+  const params = new URLSearchParams(search);
   const sandbox = {
     __ESPCONTROL_TEST_HOOKS__: {},
     console: { log() {}, warn() {}, error() {} },
-    location: { search: "" },
+    location: { search },
     URLSearchParams,
     setTimeout,
     clearTimeout,
@@ -26,9 +27,11 @@ function loadHooks() {
       addEventListener() {},
     },
   };
+  const device = params.get("device");
+  if (device) sandbox.__ESPCONTROL_DEVICE_PROFILE__ = device;
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(loadBundledWebSource(), sandbox, { filename: SOURCE });
+  vm.runInContext(loadBuiltWebSource(), sandbox, { filename: SOURCE });
   return sandbox.__ESPCONTROL_TEST_HOOKS__.config;
 }
 
@@ -58,6 +61,7 @@ function throwsBackupMessage(fn, expected) {
 }
 
 const hooks = loadHooks();
+const s3Hooks = loadHooks("?device=guition-esp32-s3-4848s040");
 const fixtures = JSON.parse(fs.readFileSync(COMPAT_FIXTURES, "utf8"));
 const legacyV1 = fixtures["legacy-v1"];
 assert(hooks, "web config helpers were not exported");
@@ -84,12 +88,14 @@ const v2 = hooks.createBackupConfig({
     timezone: "Europe/London (GMT+0)",
     clock_bar: true,
     cover_art_hide_external_input: true,
+    home_assistant_artwork_endpoint_mode: "Manual",
+    home_assistant_artwork_host: "ha.example.test",
     home_assistant_artwork_protocol: "https",
     home_assistant_artwork_port: 80,
     firmware_auto_update: false,
     firmware_update_frequency: "Weekly",
   },
-  screen: { brightness_day: 80, schedule_mode: "clock" },
+  screen: { brightness_day: 80, schedule_mode: "clock", schedule_sensor_entity: "binary_sensor.schedule" },
 });
 
 assert.strictEqual(v2.version, 2, "exports v2 backups");
@@ -116,10 +122,27 @@ assert.deepStrictEqual(plain(v2.subpage_objects["1"]), {
 assert.strictEqual(v2.buttons[1].type, "weather", "exports canonical card types");
 assert.strictEqual(v2.buttons[1].precision, "tomorrow", "exports migrated card details");
 assert.strictEqual(v2.settings.cover_art_hide_external_input, true, "exports cover art external-input setting");
+assert.strictEqual(v2.settings.home_assistant_artwork_endpoint_mode, "Manual", "exports Home Assistant artwork endpoint mode");
 assert.strictEqual(v2.settings.home_assistant_artwork_protocol, "https", "exports Home Assistant artwork protocol setting");
 assert.strictEqual(v2.settings.home_assistant_artwork_port, 80, "exports Home Assistant artwork port setting");
+assert.strictEqual(v2.settings.home_assistant_artwork_host, "ha.example.test", "exports Home Assistant artwork host setting");
 assert.strictEqual(v2.settings.firmware_auto_update, false, "exports firmware auto-update setting");
 assert.strictEqual(v2.settings.firmware_update_frequency, "Weekly", "exports firmware update frequency setting");
+assert.strictEqual(v2.screen.schedule_sensor_entity, "binary_sensor.schedule", "exports the dedicated schedule sensor setting");
+
+for (const options of [
+  "image_modal_refresh_mode=periodic,image_modal_refresh_interval=5",
+  "image_modal_refresh_mode=activity,image_modal_refresh_trigger=event.doorbell",
+]) {
+  const card = { type: "image", entity: "camera.front_door", options };
+  const backup = hooks.createBackupConfig({
+    device: "panel-a", slots: 2, grid: [1, 2], buttons: [card, { type: "subpage" }],
+    subpages: { 2: { order: ["1", "B"], buttons: [card] } },
+  });
+  const restored = hooks.normalizeBackupConfig(backup);
+  assert.strictEqual(restored.buttons[0].options, options, "camera refresh survives main-card backup");
+  assert.strictEqual(restored.subpage_objects[2].buttons[0].options, options, "camera refresh survives subpage backup");
+}
 
 const playlistButton = {
   entity: "media_player.kitchen",
@@ -283,6 +306,41 @@ assert.strictEqual(
   structuredCrossDevicePlan.subpages["1"].buttons[0].label,
   "Relax",
   "structured subpage cross-device import keeps readable object content"
+);
+
+const supportedImageBackup = {
+  version: 2,
+  format: hooks.BACKUP_FORMAT,
+  device: "panel-a",
+  button_order: "1",
+  buttons: [{ type: "image", entity: "camera.front_door", label: "Front Door" }],
+};
+const supportedImagePlan = s3Hooks.planBackupImport(supportedImageBackup, {
+  device: "guition-esp32-s3-4848s040",
+  slots: 9,
+});
+assert.strictEqual(supportedImagePlan.buttons[0].type, "image", "S3 backup import accepts Camera Cards");
+const supportedImageSubpagePlan = s3Hooks.planBackupImport({
+    version: 2,
+    format: hooks.BACKUP_FORMAT,
+    device: "panel-a",
+    button_order: "1",
+    buttons: [{ type: "subpage", label: "Cameras" }],
+    subpage_objects: {
+      1: {
+        order: ["1", "B"],
+        back_label: "Back",
+        buttons: [{ type: "image", entity: "camera.front_door", label: "Front Door" }],
+      },
+    },
+  }, {
+    device: "guition-esp32-s3-4848s040",
+    slots: 9,
+  });
+assert.strictEqual(
+  supportedImageSubpagePlan.subpages["1"].buttons[0].type,
+  "image",
+  "S3 backup import accepts Camera Cards inside subpages",
 );
 
 throwsBackupMessage(

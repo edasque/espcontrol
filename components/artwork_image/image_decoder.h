@@ -1,5 +1,6 @@
 #pragma once
 #include "esphome/core/color.h"
+#include "scanline_resampler.h"
 
 namespace esphome {
 namespace artwork_image {
@@ -23,7 +24,7 @@ class ImageDecoder {
    * @param image The image to decode the stream into.
    */
   ImageDecoder(ArtworkImage *image) : image_(image) {}
-  virtual ~ImageDecoder() = default;
+  virtual ~ImageDecoder();
 
   /**
    * @brief Initialize the decoder.
@@ -87,12 +88,25 @@ class ImageDecoder {
    */
   void draw_rgb565_block(int x, int y, int w, int h, const uint8_t *data);
 
+  /** Copy or scale a complete RGB565 frame into the target image buffer. */
+  void draw_rgb565_frame(int width, int height, size_t stride_bytes, const uint8_t *data);
+
   bool is_finished() const { return this->download_size_ > 0 && this->decoded_bytes_ >= this->download_size_; }
   bool has_unknown_download_size() const { return this->download_size_ == 0; }
   void set_download_size(size_t download_size) { this->download_size_ = download_size; }
   virtual bool is_decoding() const { return false; }
 
+  bool prepare_filtered_resize(int width, int height);
+  void draw_filtered_rgb888_row(int y, const uint8_t *data);
+  ScanlineResampler::RowResult draw_fast_filtered_rgb565_row(int y, const uint16_t *data,
+                                                          size_t output_rows = SIZE_MAX);
+
  protected:
+  void release_filtered_resize();
+  ScanlineResampler resampler_;
+  RAMAllocator<uint8_t> resample_allocator_;
+  uint8_t *resample_workspace_{nullptr};
+  size_t resample_workspace_size_{0};
   ArtworkImage *image_;
   // Initializing to 1, to ensure it is distinguishable from initial "decoded_bytes_".
   // Will be overwritten anyway once the download size is known.
@@ -100,6 +114,7 @@ class ImageDecoder {
   size_t decoded_bytes_ = 0;
   double x_scale_ = 1.0;
   double y_scale_ = 1.0;
+  int logged_source_width_{0}, logged_source_height_{0};
   int x_offset_ = 0;
   int y_offset_ = 0;
   bool failed_{false};
@@ -129,6 +144,21 @@ class DownloadBuffer {
 
   size_t resize(size_t size);
   void shrink_to(size_t size);
+
+  /** Best-effort compaction that preserves the original allocation on failure. */
+  bool compact(size_t size);
+
+  /** Replace the current allocation and take ownership of a complete transfer. */
+  bool adopt(uint8_t *buffer, size_t size);
+
+  /** Transfer a complete allocation without copying compressed animation data. */
+  uint8_t *detach() {
+    auto *buffer = this->buffer_;
+    this->buffer_ = nullptr;
+    this->size_ = 0;
+    this->unread_ = 0;
+    return buffer;
+  }
 
  protected:
   RAMAllocator<uint8_t> allocator_{};
