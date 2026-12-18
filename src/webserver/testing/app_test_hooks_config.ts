@@ -16,6 +16,12 @@ import {
 } from "../generated/card_contract";
 import type { AppTestHookRegistrar } from "./app_test_hooks";
 import { infoOnlyCardVisible } from "../features/preview";
+import {
+    haCalendarUrgentMinutes,
+    normalizeHaCalendarOptions,
+    normalizeHaCalendarUrgentMinutes,
+    setHaCalendarUrgentMinutes,
+} from "../cards/ha_calendar";
 import type { CardRegistry } from "../application/card_registry";
 import type { ConfigSensorOptionsFeature } from "../application/config_sensor_options";
 import type { ConfigMediaOptionsFeature } from "../application/config_media_options";
@@ -467,6 +473,10 @@ export function installAppTestHooksConfig(
             alarmControlPanelValue: alarmControlPanelValue,
             alarmActionValues: alarmActionValues,
             normalizeAlarmIconDisplayMode: normalizeAlarmIconDisplayMode,
+            normalizeHaCalendarUrgentMinutes: normalizeHaCalendarUrgentMinutes,
+            normalizeHaCalendarOptions: normalizeHaCalendarOptions,
+            haCalendarUrgentMinutes: haCalendarUrgentMinutes,
+            setHaCalendarUrgentMinutes: setHaCalendarUrgentMinutes,
             normalizeAlarmLabelDisplayMode: normalizeAlarmLabelDisplayMode,
             alarmVisibleActions: alarmVisibleActions,
             normalizeClimateLabelDisplayMode: normalizeClimateLabelDisplayMode,
