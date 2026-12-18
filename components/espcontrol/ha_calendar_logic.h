@@ -316,6 +316,10 @@ inline size_t parse_events(std::string_view payload, Event* out, size_t cap) {
     if (!detail::parse_integer(line.substr(0, sep1), start) ||
         !detail::parse_integer(line.substr(sep1 + 1, sep2 - sep1 - 1), finish))
       continue;
+    // Ignore negative or implausibly large epochs (past ~year 2100) so countdown
+    // and progress arithmetic cannot overflow on garbage data.
+    constexpr long long MAX_VALID_EPOCH = 4102444800LL;
+    if (start < 0 || start > MAX_VALID_EPOCH || finish < 0 || finish > MAX_VALID_EPOCH) continue;
     Event& event = out[count++];
     event.start = static_cast<time_t>(start);
     event.end = static_cast<time_t>(finish);
