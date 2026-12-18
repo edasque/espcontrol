@@ -5,6 +5,7 @@
 
 #include "button_grid_subpage_parser.h"
 #include "guest_wifi_state.h"
+#include "ha_calendar_logic.h"
 #include "media_group_discovery.h"
 #include "page_modal_admission.h"
 #include "wifi_qr_codec.h"
@@ -233,28 +234,15 @@ class CardEmitter {
         return true;
       }
       case Driver::HA_CALENDAR: {
-        // Mirrors setup_ha_calendar_card(): comma-separated calendar entities,
-        // each subscribed for state plus the current event's attributes.
-        size_t start = 0;
-        while (start <= config.entity.size()) {
-          size_t comma = config.entity.find(',', start);
-          if (comma == std::string::npos) comma = config.entity.size();
-          std::string entity = config.entity.substr(start, comma - start);
-          const size_t first = entity.find_first_not_of(' ');
-          entity = first == std::string::npos
-                       ? std::string()
-                       : entity.substr(first, entity.find_last_not_of(' ') - first + 1);
-          // The card ignores anything but calendar.<lowercase object id>.
-          bool valid = entity.size() > 9 && starts(entity, "calendar.");
-          for (size_t i = 9; valid && i < entity.size(); i++) {
-            const char c = entity[i];
-            valid = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-          }
-          if (valid && (!pair(entity) || !attributes(entity, {"message", "start_time", "end_time"}))) return false;
-          if (comma >= config.entity.size()) break;
-          start = comma + 1;
-        }
-        return true;
+        // Mirrors the calendar card: comma-separated calendar.<object id>
+        // entities (invalid ids skipped, capped per card), each read for its
+        // state plus the current event's attributes.
+        bool ok = true;
+        ha_calendar::for_each_entity(config.entity, [&](std::string_view id) {
+          const std::string entity(id);
+          ok = ok && pair(entity) && attributes(entity, {"message", "start_time", "end_time"});
+        });
+        return ok;
       }
       case Driver::TIMER:
         return !starts(config.entity,"timer.") || (pair(config.entity) &&
