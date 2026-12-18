@@ -646,7 +646,11 @@ bool prepare_basic_card(const PageStore& store, CardId id, BasicCardDefinition& 
       out.active_color=true;
     } else if(!out.sensor.empty())out.folder_mode=precision=="text"?BasicFolderMode::TEXT:BasicFolderMode::NUMBER;
   } else {
-    if (card_runtime::card_type_id(std::string(type)) != card_runtime::CardTypeId::UNKNOWN)
+    // Fork card types whose native renderer port is not finished yet render as
+    // the inert placeholder below instead of failing the whole scene.
+    const bool pending_native_port = type == "solar" || type == "ha_calendar";
+    if (!pending_native_port &&
+        card_runtime::card_type_id(std::string(type)) != card_runtime::CardTypeId::UNKNOWN)
       return false;
     // Keep forward-compatible records in the PageStore while rendering an
     // inert placeholder. The original card can run on firmware that knows it.
