@@ -1998,6 +1998,8 @@ if(ESPCONTROL_LVGL_SOURCE_DIR)
     ESPCONTROL_TEST_FAMILY=nested_folders $<TARGET_FILE:page_basic_lvgl_port_test>)
   add_test(NAME page_ha_calendar_lvgl_test COMMAND ${CMAKE_COMMAND} -E env
     ESPCONTROL_TEST_FAMILY=ha_calendar $<TARGET_FILE:page_basic_lvgl_port_test>)
+  add_test(NAME page_solar_lvgl_test COMMAND ${CMAKE_COMMAND} -E env
+    ESPCONTROL_TEST_FAMILY=solar $<TARGET_FILE:page_basic_lvgl_port_test>)
   add_executable(page_cover_art_frame_test page_cover_art_frame_test.cpp)
   target_compile_features(page_cover_art_frame_test PRIVATE cxx_std_17)
   target_compile_options(page_cover_art_frame_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
