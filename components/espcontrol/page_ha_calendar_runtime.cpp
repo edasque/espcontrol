@@ -298,14 +298,15 @@ void PageHaCalendarRuntime::loop(bool allow_new_requests) {
         if (tick != tick_) {
           tick_ = tick;
           ++revision_;
-        }
-        // A new local day needs that day's events.
-        if (day_end_ == 0) {
-          day_end_ = ha_calendar::tomorrow_midnight(static_cast<time_t>(now));
-        } else if (now >= day_end_) {
-          day_end_ = ha_calendar::tomorrow_midnight(static_cast<time_t>(now));
-          mark_all_due();
-          ++revision_;
+          // A new local day, or a local timezone change (for example the Home
+          // Assistant timezone being applied after boot), needs a fresh window.
+          const time_t day_end = ha_calendar::tomorrow_midnight(static_cast<time_t>(now));
+          if (day_end_ == 0) {
+            day_end_ = day_end;
+          } else if (day_end != 0 && day_end != day_end_) {
+            day_end_ = day_end;
+            mark_all_due();
+          }
         }
       }
       // An entity state change (event started, ended or moved) re-polls it.
@@ -384,11 +385,24 @@ size_t PageHaCalendarRuntime::events(ConfigurationHandle card, ha_calendar::Even
   capacity = std::min(capacity, MAX_MERGED_EVENTS);
   size_t count = 0;
   const auto& slot = slots_[active_];
+  const int64_t now = requests_.epoch();
+  const bool skip_ended = ha_calendar::epoch_valid(now);
+  // Keep the earliest not-yet-ended events across every source of the card,
+  // in start order, so later calendars are not dropped once the output fills.
   for (size_t i = 0; i < PER_CARD && map[i] != NO_SOURCE; ++i) {
     const auto& source = slot.sources[map[i]];
-    for (size_t e = 0; e < source.event_count && count < capacity; ++e) output[count++] = source.events[e];
+    for (size_t e = 0; e < source.event_count; ++e) {
+      const auto& event = source.events[e];
+      if (skip_ended && event.end > 0 && event.end <= now) continue;
+      if (count == capacity && (capacity == 0 || event.start >= output[count - 1].start)) continue;
+      size_t at = count < capacity ? count++ : capacity - 1;
+      while (at > 0 && output[at - 1].start > event.start) {
+        output[at] = output[at - 1];
+        --at;
+      }
+      output[at] = event;
+    }
   }
-  ha_calendar::sort_events(output, count);
   return count;
 }
 PageHaCalendarMemory PageHaCalendarRuntime::memory() const {
