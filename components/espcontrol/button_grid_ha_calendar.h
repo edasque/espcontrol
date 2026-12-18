@@ -682,9 +682,9 @@ inline void ha_calendar_sync_libc_timezone(const std::string &tz_option) {
   for (int i = 0; i < TZ_COORDS_COUNT; i++) {
     const char *posix = current_posix_tz(TZ_COORDS[i].tz);
     if (posix == nullptr || !posix_timezone_matches_global(posix)) continue;
-    static std::string applied;
-    if (applied == posix) return;
-    applied = posix;
+    // Compare with the live value: manual timezone mode also writes TZ.
+    const char *current = getenv("TZ");
+    if (current != nullptr && std::strcmp(current, posix) == 0) return;
     setenv("TZ", posix, 1);
     tzset();
     return;

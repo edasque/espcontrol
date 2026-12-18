@@ -52,11 +52,15 @@ export function registerSolarCardTypes(registry: CardRegistry, fields: ControlsF
             label: "Invert Production",
             idSuffix: "solar-invert-production",
             checked: function (b: any) {
-                const value = configOptionValue(b.options, "invert_production");
-                return configOptionEnabled(b.options, "invert_production") || (value !== "" && value !== "0");
+                const enabled = (name: string) => {
+                    const value = configOptionValue(b.options, name);
+                    return configOptionEnabled(b.options, name) || (value !== "" && value !== "0");
+                };
+                return enabled("invert_production") || enabled("inv");
             },
             onChange: function (b: any, helpers: any, checked: any) {
                 b.options = setConfigOptionValue(b.options, "invert_production", checked ? "1" : "");
+                if (!checked) b.options = setConfigOptionValue(b.options, "inv", "");
                 helpers.saveField("options", b.options);
                 renderPreview();
             },
