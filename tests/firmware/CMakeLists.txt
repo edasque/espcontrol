@@ -120,7 +120,7 @@ add_executable(page_native_scene_state_test page_native_scene_state_test.cpp
   ../../components/espcontrol/page_access_state_runtime.cpp ../../components/espcontrol/page_calendar_runtime.cpp
   ../../components/espcontrol/page_timezone_runtime.cpp ../../components/espcontrol/page_alarm_state_runtime.cpp
   ../../components/espcontrol/page_alarm_ack_runtime.cpp ../../components/espcontrol/page_card_dependencies.cpp
-  ../../components/espcontrol/page_entity_state_runtime.cpp ../../components/espcontrol/page_store.cpp)
+  ../../components/espcontrol/page_entity_state_runtime.cpp ../../components/espcontrol/page_store.cpp ../../components/espcontrol/page_ha_calendar_runtime.cpp)
 target_compile_features(page_native_scene_state_test PRIVATE cxx_std_17)
 target_compile_options(page_native_scene_state_test PRIVATE -Wall -Wextra -Werror -fno-rtti -UNDEBUG)
 target_include_directories(page_native_scene_state_test PRIVATE stubs ../../components/espcontrol)
@@ -652,7 +652,7 @@ target_include_directories(page_fan_status_runtime_test PRIVATE stubs ../../comp
 add_test(NAME page_fan_status_runtime_test COMMAND page_fan_status_runtime_test)
 add_executable(page_resource_publication_test page_resource_publication_test.cpp
   ../../components/espcontrol/page_modal_runtime.cpp
-  ../../components/espcontrol/page_store_runtime.cpp ../../components/espcontrol/page_store.cpp
+  ../../components/espcontrol/page_store_runtime.cpp ../../components/espcontrol/page_store.cpp ../../components/espcontrol/page_ha_calendar_runtime.cpp
   ../../components/espcontrol/page_local_relay_runtime.cpp ../../components/espcontrol/page_local_sensor_runtime.cpp
   ../../components/espcontrol/page_media_state_runtime.cpp ../../components/espcontrol/page_forecast_runtime.cpp
   ../../components/espcontrol/page_entity_state_runtime.cpp ../../components/espcontrol/page_card_dependencies.cpp)
@@ -703,7 +703,7 @@ add_executable(page_basic_card_test page_basic_card_test.cpp
     ../../components/espcontrol/page_climate_card.cpp
   ../../components/espcontrol/page_card_dependencies.cpp
   ../../components/espcontrol/page_entity_state_runtime.cpp
-  ../../components/espcontrol/page_store.cpp)
+  ../../components/espcontrol/page_store.cpp ../../components/espcontrol/page_ha_calendar_runtime.cpp)
 target_compile_features(page_basic_card_test PRIVATE cxx_std_17)
 target_compile_options(page_basic_card_test PRIVATE -Wall -Wextra -Werror -fno-rtti -UNDEBUG)
 target_include_directories(page_basic_card_test PRIVATE stubs ../../components/espcontrol)
@@ -729,7 +729,7 @@ add_executable(page_basic_card_no_forecast_test page_basic_card_test.cpp
     ../../components/espcontrol/page_climate_card.cpp
   ../../components/espcontrol/page_card_dependencies.cpp
   ../../components/espcontrol/page_entity_state_runtime.cpp
-  ../../components/espcontrol/page_store.cpp)
+  ../../components/espcontrol/page_store.cpp ../../components/espcontrol/page_ha_calendar_runtime.cpp)
 target_compile_features(page_basic_card_no_forecast_test PRIVATE cxx_std_17)
 target_compile_options(page_basic_card_no_forecast_test PRIVATE -Wall -Wextra -Werror -fno-rtti -UNDEBUG)
 target_include_directories(page_basic_card_no_forecast_test PRIVATE stubs ../../components/espcontrol)
@@ -1782,7 +1782,7 @@ target_compile_options(weather_metric_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(weather_metric_test PRIVATE ../../components/espcontrol)
 add_test(NAME weather_metric_test COMMAND weather_metric_test)
 add_executable(page_forecast_runtime_test page_forecast_runtime_test.cpp
-  ../../components/espcontrol/page_forecast_runtime.cpp ../../components/espcontrol/page_store.cpp)
+  ../../components/espcontrol/page_forecast_runtime.cpp ../../components/espcontrol/page_store.cpp ../../components/espcontrol/page_ha_calendar_runtime.cpp)
 target_compile_features(page_forecast_runtime_test PRIVATE cxx_std_17)
 target_compile_options(page_forecast_runtime_test PRIVATE -Wall -Wextra -Werror -fno-rtti -UNDEBUG)
 target_include_directories(page_forecast_runtime_test PRIVATE stubs ../../components/espcontrol)
@@ -1894,7 +1894,7 @@ if(ESPCONTROL_LVGL_SOURCE_DIR)
     VERBATIM)
   add_executable(page_native_scene_test ${NATIVE_SCENE_SOURCE}
     ${ESPCONTROL_LVGL_SOURCE_DIR}/src/libs/qrcode/qrcodegen.c
-    ../../components/espcontrol/page_store.cpp ../../components/espcontrol/page_store_runtime.cpp
+    ../../components/espcontrol/page_store.cpp ../../components/espcontrol/page_ha_calendar_runtime.cpp ../../components/espcontrol/page_store_runtime.cpp
     ../../components/espcontrol/page_modal_runtime.cpp ../../components/espcontrol/page_card_dependencies.cpp
     ../../components/espcontrol/page_entity_state_runtime.cpp
     ../../components/espcontrol/page_basic_card.cpp ../../components/espcontrol/page_renderer_layout.cpp
@@ -1979,7 +1979,7 @@ if(ESPCONTROL_LVGL_SOURCE_DIR)
     ../../components/espcontrol/page_card_dependencies.cpp
     ../../components/espcontrol/page_entity_state_runtime.cpp
     ../../components/espcontrol/page_renderer_layout.cpp
-    ../../components/espcontrol/page_store_runtime.cpp ../../components/espcontrol/page_store.cpp)
+    ../../components/espcontrol/page_store_runtime.cpp ../../components/espcontrol/page_store.cpp ../../components/espcontrol/page_ha_calendar_runtime.cpp)
   target_compile_features(page_basic_lvgl_port_test PRIVATE cxx_std_17)
   target_compile_options(page_basic_lvgl_port_test PRIVATE -Wall -Wextra -Werror -fno-rtti -UNDEBUG)
   target_include_directories(page_basic_lvgl_port_test PRIVATE stubs ../../components/espcontrol ${CMAKE_CURRENT_BINARY_DIR})
@@ -2238,7 +2238,7 @@ if(ESPCONTROL_LVGL_SOURCE_DIR)
       ../../components/espcontrol/page_weather_modal.h
     VERBATIM)
   add_executable(page_weather_modal_test ${PAGE_WEATHER_MODAL_SOURCE}
-    ../../components/espcontrol/page_modal_runtime.cpp ../../components/espcontrol/page_forecast_runtime.cpp ../../components/espcontrol/page_store.cpp)
+    ../../components/espcontrol/page_modal_runtime.cpp ../../components/espcontrol/page_forecast_runtime.cpp ../../components/espcontrol/page_store.cpp ../../components/espcontrol/page_ha_calendar_runtime.cpp)
   target_compile_features(page_weather_modal_test PRIVATE cxx_std_17)
   target_compile_options(page_weather_modal_test PRIVATE -Wall -Wextra -Werror -fno-rtti -UNDEBUG)
   target_include_directories(page_weather_modal_test PRIVATE stubs ../../components/espcontrol)
@@ -2353,3 +2353,10 @@ target_compile_features(ha_calendar_logic_test PRIVATE cxx_std_17)
 target_compile_options(ha_calendar_logic_test PRIVATE -Wall -Wextra -Werror -fno-rtti -UNDEBUG)
 target_include_directories(ha_calendar_logic_test PRIVATE stubs ../../components/espcontrol)
 add_test(NAME ha_calendar_logic_test COMMAND ha_calendar_logic_test)
+
+add_executable(page_ha_calendar_runtime_test page_ha_calendar_runtime_test.cpp
+  ../../components/espcontrol/page_ha_calendar_runtime.cpp ../../components/espcontrol/page_store.cpp)
+target_compile_features(page_ha_calendar_runtime_test PRIVATE cxx_std_17)
+target_compile_options(page_ha_calendar_runtime_test PRIVATE -Wall -Wextra -Werror -fno-rtti -UNDEBUG)
+target_include_directories(page_ha_calendar_runtime_test PRIVATE stubs ../../components/espcontrol)
+add_test(NAME page_ha_calendar_runtime_test COMMAND page_ha_calendar_runtime_test)

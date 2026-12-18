@@ -14,6 +14,7 @@
 #include "page_entity_coordinator_adapter.h"
 #include "page_entity_observer_set.h"
 #include "page_fan_status_runtime.h"
+#include "page_ha_calendar_runtime.h"
 #include "page_light_temperature_runtime.h"
 #include "page_local_relay_runtime.h"
 #include "page_local_sensor_runtime.h"
@@ -54,6 +55,8 @@ public:
         graph(dependencies, allocator, subscriptions, budget.ha, &observers),
         media(allocator, media_transport),
         forecasts(allocator, forecast_requests),
+        ha_calendar_states(graph),
+        ha_calendars(allocator, ha_calendar_requests, &ha_calendar_states),
         local(allocator, local_provider, budget.local),
         relays(allocator, relay_provider, budget.cards, budget.keys),
         fans(allocator, subscriptions, now, budget.cards, budget.keys),
@@ -76,7 +79,8 @@ public:
         calendar_events(calendar), timezone_events(timezones),
         resources({{&media, &forecasts, &local, &relays, &fans, &percent,
                     &number, &temperature, &timers, &covers, &access, &calendar,
-                    &timezones, &alarms, &acknowledgements, &graph}}),
+                    &timezones, &alarms, &acknowledgements, &ha_calendars,
+                    &graph}}),
         metadata_limit_(budget.metadata_bytes) {
     configured_ = budget.cards && budget.keys && timezone_resolver.resolve &&
                   observers.add(media, page_observers::MEDIA) &&
@@ -136,6 +140,7 @@ public:
     add(media.memory()); add(forecasts.memory()); add(relays.memory()); add(fans.memory());
     add(percent.memory()); add(number.memory()); add(temperature.memory()); add(timers.memory());
     add(covers.memory()); add(access.memory()); add(alarms.memory()); add(acknowledgements.memory());
+    add(ha_calendars.memory());
     const auto ha = graph.memory();
     const auto producers = local.memory();
     result.active_metadata_bytes += ha.active_arena_bytes - ha.active_state_capacity_bytes +
@@ -183,8 +188,10 @@ public:
     covers.loop();
     access.loop();
     acknowledgements.loop();  // Advances the alarm state first.
-    if (!stopped_)
+    if (!stopped_) {
       forecasts.loop(!ha_timing_fixture_active());
+      ha_calendars.loop(!ha_timing_fixture_active());
+    }
     running_ = false;
   }
   // Scene shutdown keeps backing storage alive until its application owner can
@@ -216,6 +223,9 @@ public:
   PageInternalRelayProvider relay_provider;
   PageMediaStateRuntime media;
   PageForecastRuntime forecasts;
+  PageHaCalendarRequestsImpl ha_calendar_requests;
+  PageHaCalendarGraphStates ha_calendar_states;
+  PageHaCalendarRuntime ha_calendars;
   PageLocalSensorRuntime local;
   PageLocalRelayRuntime relays;
   PageFanStatusRuntime fans;
@@ -233,7 +243,7 @@ public:
   PageTimezoneEvents timezone_events;
 
 private:
-  PageRuntimeResourcesGroup<16> resources;
+  PageRuntimeResourcesGroup<17> resources;
   size_t metadata_limit_;
   bool capacity_exceeded_{false};
   bool initial_values_pending_{false};
