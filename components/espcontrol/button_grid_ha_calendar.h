@@ -2,6 +2,8 @@
 
 // Internal implementation detail for button_grid.h. Include button_grid.h from device YAML.
 
+#include "sun_calc.h"
+
 // Home Assistant calendar card: countdown to upcoming/active Google Calendar events.
 // The face decision, parsing and formatting live in ha_calendar_logic.h, which
 // the native page renderer shares.
@@ -702,6 +704,29 @@ inline bool &ha_calendar_use_12h_flag() {
   return v;
 }
 inline void ha_calendar_set_use_12h(bool v) { ha_calendar_use_12h_flag() = v; }
+
+// In "Auto (Home Assistant)" timezone mode ESPHome keeps the Home Assistant
+// timezone internally and leaves the C library TZ unset, so localtime/mktime
+// run in UTC. Calendar local-time maths (naive start_time/end_time attributes,
+// the "today" poll window and displayed times) uses the C library, so mirror
+// the matched timezone into TZ. Manual timezone mode already sets TZ itself.
+inline void ha_calendar_sync_libc_timezone(const std::string &tz_option) {
+#if defined(USE_TIME_TIMEZONE)
+  if (!timezone_is_homeassistant_auto(tz_option)) return;
+  for (int i = 0; i < TZ_COORDS_COUNT; i++) {
+    const char *posix = current_posix_tz(TZ_COORDS[i].tz);
+    if (posix == nullptr || !posix_timezone_matches_global(posix)) continue;
+    static std::string applied;
+    if (applied == posix) return;
+    applied = posix;
+    setenv("TZ", posix, 1);
+    tzset();
+    return;
+  }
+#else
+  (void) tz_option;
+#endif
+}
 
 // Format "H:MM" honoring the device clock format (24h: 14:00 / 12h: 2:00).
 inline void ha_calendar_format_hm(char *buf, size_t len, int hour, int minute) {

@@ -470,6 +470,7 @@ script:
                                             id(homeassistant_time).now());
           bool use_12h = id(clock_format_12h);
           ha_calendar_set_use_12h(use_12h);  // keep calendar modal times in sync
+          ha_calendar_sync_libc_timezone(id(timezone_select).current_option());
           if (now.is_valid()) {
             static char date_buf[16];
             snprintf(date_buf, sizeof(date_buf), "%04d-%02d-%02d",
