@@ -84,8 +84,10 @@ function previewBadgesSvg(b: any, helpers: any): string {
     let svg = '<svg class="sp-combined-presence-badges" viewBox="0 0 100 78" preserveAspectRatio="xMidYMid meet" aria-hidden="true">';
     slots.forEach(function (slot, index) {
         const state = PREVIEW_STATES[index] || "away";
-        const text = helpers.escHtml(combinedPresenceBadgeText(names[index] || "", entities[index] || ""));
-        const fontSize = (slot.r * (Array.from(text).length > 1 ? 0.8 : 1.0)).toFixed(1);
+        // Measure the raw badge text: escaping would make "&" count as five characters.
+        const raw = combinedPresenceBadgeText(names[index] || "", entities[index] || "");
+        const text = helpers.escHtml(raw);
+        const fontSize = (slot.r * (Array.from(raw).length > 1 ? 0.8 : 1.0)).toFixed(1);
         const cx = slot.cx.toFixed(1), cy = slot.cy.toFixed(1), r = slot.r.toFixed(1);
         if (state === "home") {
             svg += '<circle cx="' + cx + '" cy="' + cy + '" r="' + (slot.r + 2).toFixed(1) +
