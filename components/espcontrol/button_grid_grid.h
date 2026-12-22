@@ -689,6 +689,10 @@ inline void setup_card_visual(BtnSlot &s, const ParsedCfg &p,
     setup_ha_calendar_card(s, p, palette.off_val);
     return;
   }
+  if (p.type == "combined_presence") {
+    setup_combined_presence_card(s, p, palette.off_val);
+    return;
+  }
 
   if (espcontrol::cards::timer_driver_setup_visual(s, p, context)) return;
   if (espcontrol::cards::flights_driver_setup_visual(s, p, context)) {
@@ -2183,6 +2187,11 @@ inline void grid_phase2(
     navigation_state.icon_on = &icon_on_cp[idx - 1];
     if (espcontrol::cards::navigation_driver_bind_main(
           s, p, context, navigation_state)) continue;
+    if (p.type == "combined_presence") {
+      (void)create_combined_presence_card_context(
+        s, p, lv_obj_get_style_text_font(s.text_lbl, LV_PART_MAIN));
+      continue;
+    }
     if (p.type == "solar") {
       SolarCardCtx *ctx = create_solar_card_context(
         s, p,
@@ -2516,6 +2525,11 @@ inline void grid_phase2(
         };
       if (espcontrol::cards::access_cover_driver_bind_subpage(
             sub_slot, sb_cfg, context, access_cover_environment)) continue;
+      if (sb_cfg.type == "combined_presence") {
+        (void)create_combined_presence_card_context(
+          sub_slot, sb_cfg, lv_obj_get_style_text_font(sub_slot.text_lbl, LV_PART_MAIN));
+        continue;
+      }
       if (sb_cfg.type == "solar") {
         SolarCardCtx *ctx = create_solar_card_context(
           sub_slot, sb_cfg,
