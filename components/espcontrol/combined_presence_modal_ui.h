@@ -73,6 +73,24 @@ inline lv_obj_t *combined_presence_modal_label(lv_obj_t *parent, const lv_font_t
   return label;
 }
 
+// Width of the times column: the longest line it shows ("arrived yest.
+// 12:59 PM" in the small font), kept between 45% and 60% of the row and about
+// 55% when the font cannot be measured. Names are short, so the name and
+// status column gets the rest; LV_LABEL_LONG_DOT remains the safety net.
+inline lv_coord_t combined_presence_modal_times_width(const lv_font_t *font, lv_coord_t list_w) {
+  const lv_coord_t low = list_w * 45 / 100, high = list_w * 3 / 5;
+  if (!font) return list_w * 55 / 100;
+  lv_coord_t need = 0;
+  char sample[64];
+  for (const char *key : {"arrived", "left"}) {
+    std::snprintf(sample, sizeof(sample), "%s %s 12:59 PM", espcontrol_i18n(key), espcontrol_i18n("yest."));
+    lv_point_t size{};
+    lv_text_get_size(&size, sample, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    if (size.x + 2 > need) need = size.x + 2;
+  }
+  return need < low ? low : need > high ? high : need;
+}
+
 // Build the panel with one row per person. names[i] is shown in full;
 // badges[i] is the short badge text.
 inline bool combined_presence_modal_open_view(
@@ -129,9 +147,13 @@ inline bool combined_presence_modal_open_view(
   const lv_coord_t small_h = small && small->line_height > 0 ? small->line_height : 16;
   lv_coord_t row_h = label_h + small_h + control_modal_scaled_px(12, layout.short_side);
   if (row_h < 40) row_h = 40;
-  const lv_coord_t badge_d = row_h - control_modal_scaled_px(8, layout.short_side);
-  const lv_coord_t column_gap = control_modal_scaled_px(12, layout.short_side);
-  const lv_coord_t times_w = list_w * 2 / 5;
+  // The badge stays a little smaller than the row so the name and status
+  // keep their room next to the wider times column.
+  lv_coord_t badge_d = row_h - control_modal_scaled_px(8, layout.short_side);
+  if (badge_d > row_h * 3 / 4) badge_d = row_h * 3 / 4;
+  lv_coord_t column_gap = control_modal_scaled_px(10, layout.short_side);
+  if (column_gap < 4) column_gap = 4;
+  const lv_coord_t times_w = combined_presence_modal_times_width(small, list_w);
   lv_coord_t info_w = list_w - badge_d - times_w - column_gap * 2;
   if (info_w < 40) info_w = 40;
 

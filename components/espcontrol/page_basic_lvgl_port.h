@@ -3173,8 +3173,8 @@ class PageBasicLvglPort final:public PageRendererPort {
     if (lv_event_get_code(event) != LV_EVENT_DRAW_MAIN || !shell.definition) return;
     const auto& w = widgets_[shell.index];
     const auto& definition = shell.definition->definition;
-    const auto value =
-        read_basic_combined_presence(definition, {shell.token.configuration, shell.token.card}, state_);
+    BasicCombinedPresenceFace face;
+    read_combined_presence_face(definition, {shell.token.configuration, shell.token.card}, state_, face);
     PageCombinedPresenceDrawStyle style;
     style.fonts[0] = theme_.cover_artist_font;
     style.fonts[1] = theme_.media_title_font;
@@ -3186,7 +3186,6 @@ class PageBasicLvglPort final:public PageRendererPort {
                                         : theme_.active;
     lv_area_t area;
     lv_obj_get_coords(w.forecast, &area);
-    const auto& face = value.combined_presence;
     page_combined_presence_draw(lv_event_get_layer(event), area, face.people, face.badges, face.count, style);
   }
   static void forecast_event(lv_event_t* event) {

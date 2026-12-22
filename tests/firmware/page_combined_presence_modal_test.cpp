@@ -124,6 +124,8 @@ lv_obj_t* control_modal_create_scroll_list(lv_obj_t* parent, lv_coord_t width, l
                                            lv_coord_t gap) {
   auto* list = lv_obj_create(parent);
   lv_obj_set_size(list, width, height);
+  lv_obj_set_style_border_width(list, 0, LV_PART_MAIN);  // as in production: rows get the full width
+  lv_obj_set_style_pad_all(list, 0, LV_PART_MAIN);
   lv_obj_set_style_pad_row(list, gap, LV_PART_MAIN);
   lv_obj_set_layout(list, LV_LAYOUT_FLEX);
   lv_obj_set_style_flex_flow(list, LV_FLEX_FLOW_COLUMN, LV_PART_MAIN);
@@ -221,10 +223,15 @@ struct Settings {
 };
 
 // Today's local date at hh:mm, as an input_datetime state.
-std::string today_at(int hour, int minute) {
+std::string today_at(int hour, int minute, int days_back = 0) {
   const time_t now = std::time(nullptr);
   struct tm local = {};
   localtime_r(&now, &local);
+  local.tm_mday -= days_back;
+  local.tm_hour = 12;
+  local.tm_isdst = -1;
+  const time_t shifted = std::mktime(&local);
+  localtime_r(&shifted, &local);
   char text[32];
   std::snprintf(text, sizeof(text), "%04d-%02d-%02d %02d:%02d:00", local.tm_year + 1900, local.tm_mon + 1,
                 local.tm_mday, hour, minute);
@@ -301,7 +308,27 @@ void presence_panel() {
     // The 12-hour clock re-renders without a graph change.
     use_12h = true;
     modal.loop();
-    assert(is(view->rows[1].left, "left 8:05"));
+    assert(is(view->rows[1].left, "left 8:05 PM"));
+    assert(is(view->rows[0].arrived, "arrived 8:42 AM"));
+    // The longest 12-hour line fits its column; the times get over half the
+    // row and the name/status column keeps the rest.
+    subscriptions.send("input_datetime.sam_presence_last_arrived", "", today_at(23, 42, 1));
+    modal.loop();
+    assert(is(view->rows[1].arrived, "arrived yest. 11:42 PM"));
+    lv_obj_update_layout(view->overlay);
+    {
+      lv_point_t size{};
+      lv_text_get_size(&size, "arrived yest. 11:42 PM", &lv_font_montserrat_14, 0, 0, LV_COORD_MAX,
+                       LV_TEXT_FLAG_NONE);
+      const auto* times = lv_obj_get_parent(view->rows[1].arrived);
+      const auto* info = lv_obj_get_parent(view->rows[1].status);
+      const auto row_w = lv_obj_get_width(view->rows[1].row);
+      assert(lv_obj_get_width(view->rows[1].arrived) >= size.x);
+      assert((lv_obj_get_width(times) + 1) * 100 > row_w * 45 && lv_obj_get_width(times) * 100 <= row_w * 60);
+      assert(lv_obj_get_width(info) >= 40 && lv_obj_get_x2(times) <= lv_obj_get_x2(view->rows[1].row));
+    }
+    subscriptions.send("input_datetime.sam_presence_last_arrived", "", "unknown");
+    modal.loop();
     use_12h = false;
     modal.loop();
     assert(is(view->rows[1].left, "left 20:05"));
