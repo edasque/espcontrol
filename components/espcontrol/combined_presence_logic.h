@@ -127,6 +127,13 @@ inline Presence presence_from_state(std::string_view state) {
   return Presence::AWAY;
 }
 
+// One person as the panel shows them: presence plus the history helper times
+// (0 = unknown / never).
+struct Person {
+  Presence presence{Presence::UNAVAILABLE};
+  time_t arrived{0}, left{0};
+};
+
 struct Summary {
   uint8_t home{0}, known{0}, total{0};
 };

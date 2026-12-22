@@ -9,6 +9,7 @@
 #include "page_fan_preset_modal.h"
 #include "page_ha_calendar_modal.h"
 #include "page_solar_modal.h"
+#include "page_combined_presence_modal.h"
 #include "page_light_cover_modal.h"
 #include "page_media_control_modal.h"
 #include "page_media_volume_modal.h"
@@ -32,6 +33,7 @@ struct PageNativeModalStyles {
   PageWeatherModalStyle weather;
   PageHaCalendarModalStyle ha_calendar;
   PageSolarModalStyle solar;
+  PageCombinedPresenceModalStyle combined_presence;
   PageConfirmationModalStyle confirmation;
   PageAlarmModalStyle alarm;
   PageExpandedImageModalStyle image;
@@ -40,6 +42,7 @@ struct PageNativeModalStyles {
   bool ready() const {
     return climate.resolve && light.resolve && cover.resolve && fan.resolve && fan_preset.resolve &&
            options.resolve && volume.resolve && media.resolve && weather.resolve && ha_calendar.resolve && solar.resolve &&
+           combined_presence.resolve &&
            confirmation.resolve &&
            alarm.resolve && image.resolve && wifi.resolve && network.resolve;
   }
@@ -65,7 +68,7 @@ struct PageNativeModalOrigins {
 };
 
 // Borrowed sources/styles/validators belong to the application scene. No card
-// creates a family owner; all seventeen kinds share exactly one demanded opening.
+// creates a family owner; all eighteen kinds share exactly one demanded opening.
 // Construct the complete bank before initialize: constructors only store the
 // reference to runtime_ declared last, and never query it before construction.
 class PageNativeModalBank final : public PageRuntimeResources {
@@ -91,6 +94,8 @@ class PageNativeModalBank final : public PageRuntimeResources {
         weather_(sources.allocator, sources.forecasts, styles.weather, origins.owner, origins.grid),
         ha_calendar_(sources.allocator, sources.calendars, styles.ha_calendar, origins.owner, origins.grid),
         solar_(sources.allocator, sources.graph, styles.solar, origins.owner, origins.grid),
+        combined_presence_(sources.allocator, sources.graph, styles.combined_presence, origins.owner,
+                           origins.grid),
         confirmation_modal_(sources.allocator, sources.graph, styles.confirmation, origins.owner,
                             origins.grid),
         alarm_modal_(sources.allocator, sources.graph, sources.alarms, alarm_commands_, styles.alarm,
@@ -111,6 +116,7 @@ class PageNativeModalBank final : public PageRuntimeResources {
                   {ControlModalKind::WEATHER_FORECAST, &weather_},
                   {ControlModalKind::HA_CALENDAR, &ha_calendar_},
                   {ControlModalKind::SOLAR, &solar_},
+                  {ControlModalKind::COMBINED_PRESENCE, &combined_presence_},
                   {ControlModalKind::SWITCH_CONFIRMATION, &confirmation_modal_},
                   {ControlModalKind::ALARM_PIN, &alarm_modal_},
                   {ControlModalKind::ALARM_CONTROL, &alarm_modal_},
@@ -133,6 +139,7 @@ class PageNativeModalBank final : public PageRuntimeResources {
                    fan_preset_.install(runtime_, true) && options_.install(runtime_, true) &&
                    volume_.install(runtime_, true) && media_.install(runtime_, true) &&
                    weather_.install(runtime_) && ha_calendar_.install(runtime_) && solar_.install(runtime_) &&
+                   combined_presence_.install(runtime_) &&
                    confirmation_modal_.install(runtime_, confirmation_, true) &&
                    alarm_modal_.install(runtime_, true) && image_.install(runtime_, true) &&
                    wifi_.install(runtime_, true) && network_.install(runtime_, true);
@@ -235,13 +242,14 @@ class PageNativeModalBank final : public PageRuntimeResources {
   PageWeatherModalPort weather_;
   PageHaCalendarModalPort ha_calendar_;
   PageSolarModalPort solar_;
+  PageCombinedPresenceModalPort combined_presence_;
   PageConfirmationModalPort confirmation_modal_;
   PageAlarmModalPort alarm_modal_;
   PageExpandedImageModalPort image_;
   PageWifiQrModalPort wifi_;
   PageNetworkStatusModalPort network_;
   PageNativeModalOrigins origins_;
-  PageModalRouter<17> router_;
+  PageModalRouter<18> router_;
   PageModalRuntime runtime_;
 };
 }  // namespace espcontrol::pages

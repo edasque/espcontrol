@@ -34,6 +34,7 @@ for family, name in (
         ('weather', 'PageWeatherModalStyle'),
         ('ha_calendar', 'PageHaCalendarModalStyle'),
         ('solar', 'PageSolarModalStyle'),
+        ('combined_presence', 'PageCombinedPresenceModalStyle'),
         ('confirmation', 'PageConfirmationModalEnvironment'),
         ('alarm', 'PageAlarmModalEnvironment'),
         ('expanded_image', 'PageExpandedImageModalEnvironment'),

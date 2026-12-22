@@ -980,6 +980,36 @@ BasicCardState read_basic_solar(const BasicCardDefinition& card, ConfigurationHa
   solar::battery_corner(fields[solar::BATTERY], result.solar.corner, sizeof(result.solar.corner));
   return result;
 }
+namespace {
+combined_presence::Presence read_presence(PageEntityStateRuntime& state, ConfigurationHandle handle,
+                                          std::string_view entity) {
+  const auto primary = find(state, handle, entity);
+  return primary.status == PageEntityStatus::AVAILABLE
+             ? combined_presence::presence_from_state(trim(primary.value.substr(0, HA_SHORT_STATE_MAX_LEN)))
+             : combined_presence::Presence::UNAVAILABLE;
+}
+}  // namespace
+size_t read_combined_presence_people(ConfigurationHandle handle, std::string_view entities,
+                                     PageEntityStateRuntime& state,
+                                     combined_presence::Person (&out)[combined_presence::MAX_PEOPLE]) {
+  namespace cp = combined_presence;
+  for (auto& person : out) person = {};
+  size_t count = 0;
+  char history[128];
+  // for_each_entity stops at MAX_PEOPLE, so count stays in range.
+  cp::for_each_entity(entities, [&](std::string_view entity) {
+    auto& person = out[count++];
+    person.presence = read_presence(state, handle, entity);
+    for (const bool arrived : {true, false}) {
+      if (!cp::history_entity(entity, arrived, history, sizeof(history))) continue;
+      const auto value = find(state, handle, history);
+      time_t when = 0;
+      if (value.status == PageEntityStatus::AVAILABLE && cp::parse_history(value.value, when))
+        (arrived ? person.arrived : person.left) = when;
+    }
+  });
+  return count;
+}
 BasicCardState read_basic_combined_presence(const BasicCardDefinition& card, ConfigurationHandle handle,
                                             PageEntityStateRuntime& state, PageCardTranslate translate) {
   namespace cp = combined_presence;
@@ -988,10 +1018,7 @@ BasicCardState read_basic_combined_presence(const BasicCardDefinition& card, Con
   auto& face = result.combined_presence;
   cp::for_each_entity(card.entity, [&](std::string_view entity) {
     const size_t i = face.count++;
-    const auto primary = find(state, handle, entity);
-    face.people[i] = primary.status == PageEntityStatus::AVAILABLE
-                         ? cp::presence_from_state(trim(primary.value.substr(0, HA_SHORT_STATE_MAX_LEN)))
-                         : cp::Presence::UNAVAILABLE;
+    face.people[i] = read_presence(state, handle, entity);
     cp::badge_text(cp::name_at(card.combined_presence_names(), i), entity, face.badges[i], sizeof(face.badges[i]));
   });
   result.numeric = false;
