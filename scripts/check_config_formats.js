@@ -683,6 +683,40 @@ assert.strictEqual(calendarMinutesButton.options, "urgent_minutes=3", "calendar 
 assert.strictEqual(hooks.haCalendarUrgentMinutes(calendarMinutesButton), 3, "calendar minutes-before-event reads the selected value");
 hooks.setHaCalendarUrgentMinutes(calendarMinutesButton, 5);
 assert.strictEqual(calendarMinutesButton.options, "", "calendar minutes-before-event clears options when set back to the default");
+const combinedPresenceButton = {
+  entity: "switch.marah_homekit,switch.jaime_homekit,switch.erik_homekit",
+  label: "",
+  icon: "Account",
+  icon_on: "Auto",
+  sensor: "",
+  unit: "",
+  type: "combined_presence",
+  precision: "",
+  options: "",
+};
+hooks.setCombinedPresenceNames(combinedPresenceButton, "M,J,E");
+assert.strictEqual(combinedPresenceButton.options, "names=M%2CJ%2CE", "combined presence names encode their commas");
+assert.strictEqual(hooks.combinedPresenceNames(combinedPresenceButton), "M,J,E", "combined presence names read back");
+assertButtonRoundTrip(hooks, "combined presence: three people", combinedPresenceButton, false);
+const combinedPresenceSaved = hooks.serializeButtonConfig(combinedPresenceButton);
+assert.deepStrictEqual(
+  buttonShape(hooks.parseButtonConfig(combinedPresenceSaved)),
+  buttonShape(combinedPresenceButton),
+  "combined presence keeps its entities and names through the codec"
+);
+const combinedPresenceFive = Object.assign({}, combinedPresenceButton, {
+  entity: "switch.a,switch.b,switch.c,switch.d,switch.e",
+});
+assert.strictEqual(
+  hooks.parseButtonConfig(hooks.serializeButtonConfig(combinedPresenceFive)).entity,
+  "switch.a,switch.b,switch.c,switch.d,switch.e",
+  "combined presence stores every entity; only the panel truncates to four"
+);
+assert.deepStrictEqual(
+  Array.from(hooks.combinedPresenceEntities({ entity: " switch.a, ,switch.b,switch.c,switch.d,switch.e" })),
+  ["switch.a", "switch.b", "switch.c", "switch.d"],
+  "combined presence preview uses the first four non-blank entities"
+);
 assert.strictEqual(hooks.alarmControlPanelValue(), "control_panel", "alarm combined-control value is spec-backed");
 assert.deepStrictEqual(Array.from(hooks.alarmActionValues()), ["away", "home", "disarm"], "alarm default actions are spec-backed");
 assert.strictEqual(hooks.normalizeAlarmIconDisplayMode("static"), "static", "alarm static icon mode is spec-backed");

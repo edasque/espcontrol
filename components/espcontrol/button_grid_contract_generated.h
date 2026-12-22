@@ -61,6 +61,7 @@ enum class CardTypeId : uint8_t {
   GPIO_RELAY,
   SOLAR,
   HA_CALENDAR,
+  COMBINED_PRESENCE,
   UNKNOWN,
 };
 
@@ -111,6 +112,7 @@ enum class CardDriverId : uint8_t {
   FLIGHTS,
   SOLAR,
   HA_CALENDAR,
+  COMBINED_PRESENCE,
   UNKNOWN,
 };
 
@@ -184,6 +186,7 @@ inline CardTypeId card_type_id(const std::string &type) {
   if (type == "gpio_relay") return CardTypeId::GPIO_RELAY;
   if (type == "solar") return CardTypeId::SOLAR;
   if (type == "ha_calendar") return CardTypeId::HA_CALENDAR;
+  if (type == "combined_presence") return CardTypeId::COMBINED_PRESENCE;
   return CardTypeId::UNKNOWN;
 }
 
@@ -237,6 +240,7 @@ inline CardRuntimeSpec card_runtime_spec(CardTypeId type) {
     case CardTypeId::GPIO_RELAY: return {type, CardDriverId::INTERNAL, static_cast<uint16_t>(CAPABILITY_SUBSCRIPTIONS | CAPABILITY_ACTIONS | CAPABILITY_SUBPAGE)};
     case CardTypeId::SOLAR: return {type, CardDriverId::SOLAR, static_cast<uint16_t>(CAPABILITY_INFORMATION_ONLY | CAPABILITY_SUBSCRIPTIONS | CAPABILITY_ACTIONS | CAPABILITY_MODAL | CAPABILITY_RUNTIME_ALLOCATION | CAPABILITY_SUBPAGE)};
     case CardTypeId::HA_CALENDAR: return {type, CardDriverId::HA_CALENDAR, static_cast<uint16_t>(CAPABILITY_INFORMATION_ONLY | CAPABILITY_SUBSCRIPTIONS | CAPABILITY_ACTIONS | CAPABILITY_MODAL | CAPABILITY_RUNTIME_ALLOCATION | CAPABILITY_SUBPAGE)};
+    case CardTypeId::COMBINED_PRESENCE: return {type, CardDriverId::COMBINED_PRESENCE, static_cast<uint16_t>(CAPABILITY_INFORMATION_ONLY | CAPABILITY_SUBSCRIPTIONS | CAPABILITY_ACTIONS | CAPABILITY_MODAL | CAPABILITY_RUNTIME_ALLOCATION | CAPABILITY_SUBPAGE)};
     default: return {};
   }
 }
@@ -368,6 +372,7 @@ constexpr const char *CARD_CONTRACT_OPTION_NAME_MEDIA_NOW_PLAYING_CONTROLS = "me
 constexpr const char *CARD_CONTRACT_OPTION_NAME_MEDIA_TABS = "media_tabs";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_MODAL_LAYOUT = "modal_layout";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_MODE = "mode";
+constexpr const char *CARD_CONTRACT_OPTION_NAME_NAMES = "names";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_NET = "net";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_NUMBER_DISPLAY = "number_display";
 constexpr const char *CARD_CONTRACT_OPTION_NAME_ON_PATTERN = "on_pattern";
@@ -668,6 +673,7 @@ inline const char *card_contract_card_label(const std::string &type) {
   if (type == "gpio_relay") return "GPIO Relay";
   if (type == "solar") return "Solar";
   if (type == "ha_calendar") return "Calendar";
+  if (type == "combined_presence") return "Combined Presence";
   return type.empty() ? "Switch" : type.c_str();
 }
 
@@ -720,6 +726,7 @@ inline bool card_contract_allow_in_subpage(const std::string &type) {
   if (type == "gpio_relay") return true;
   if (type == "solar") return true;
   if (type == "ha_calendar") return true;
+  if (type == "combined_presence") return true;
   return false;
 }
 
@@ -772,6 +779,7 @@ inline const char *card_contract_default_icon_name(const std::string &type) {
   if (type == "gpio_relay") return "Lightbulb Outline";
   if (type == "solar") return "Solar Power";
   if (type == "ha_calendar") return "Auto";
+  if (type == "combined_presence") return "Account";
   return "Auto";
 }
 
@@ -824,6 +832,7 @@ inline const char *card_contract_default_icon_on_name(const std::string &type) {
   if (type == "gpio_relay") return "Lightbulb";
   if (type == "solar") return "Auto";
   if (type == "ha_calendar") return "Auto";
+  if (type == "combined_presence") return "Auto";
   return "Auto";
 }
 

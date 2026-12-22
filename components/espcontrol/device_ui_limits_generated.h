@@ -53,6 +53,7 @@ inline constexpr DeviceCardTypeSupport DEVICE_UI_CARD_TYPES_0[] = {
     {"gpio_relay", true},
     {"solar", true},
     {"ha_calendar", true},
+    {"combined_presence", true},
 };
 
 inline constexpr DeviceUiLimits DEVICE_UI_PROFILES[] = {

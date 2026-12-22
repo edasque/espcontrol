@@ -35,6 +35,7 @@ enum class Family : uint8_t {
   SLIDER,
   SOLAR,
   HA_CALENDAR,
+  COMBINED_PRESENCE,
   SUBPAGE,
   VACUUM,
   WEATHER,
