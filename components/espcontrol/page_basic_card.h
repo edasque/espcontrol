@@ -295,6 +295,11 @@ BasicCardState read_basic_solar(const BasicCardDefinition&, ConfigurationHandle,
 // Reads only this card's declared presence edges; allocates nothing.
 BasicCardState read_basic_combined_presence(const BasicCardDefinition&, ConfigurationHandle, PageEntityStateRuntime&,
                                             PageCardTranslate translate = nullptr);
+// Each Combined Presence person (at most four, blanks skipped) from the card's
+// declared edges: presence state plus the input_datetime history helpers.
+// Allocates nothing. Returns the number of people written.
+size_t read_combined_presence_people(ConfigurationHandle, std::string_view entities, PageEntityStateRuntime&,
+                                     combined_presence::Person (&out)[combined_presence::MAX_PEOPLE]);
 // Calendar card face from the entity cache and the calendar runtime's poll.
 BasicCardState read_basic_ha_calendar(const BasicCardDefinition&, ConfigurationHandle, PageEntityStateRuntime&,
                                       PageCardTranslate translate = nullptr,
