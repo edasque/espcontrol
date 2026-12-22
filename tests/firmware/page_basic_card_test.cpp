@@ -1196,6 +1196,108 @@ void solar_profile(const DeviceUiLimits& limits) {
     graph.retire_active();
   }
 }
+void combined_presence_profile(const DeviceUiLimits& limits) {
+  namespace cp = combined_presence;
+  const std::string people = "switch.alex_presence,switch.sam_presence,switch.kim_presence";
+  {
+    Fixture fixture(limits, people + ";;Auto;Auto;sensor.x;W;combined_presence;2;names=M%2CJ%2CE");
+    BasicCardDefinition d;
+    TextPool text;
+    assert(prepare_basic_card(fixture.store, 0, d, &text));
+    assert(d.kind == BasicCardKind::COMBINED_PRESENCE && d.entity == people && d.label.empty());
+    assert(d.combined_presence_names() == "M,J,E");
+    assert(d.sensor.empty() && d.unit.empty() && !d.ha_input && !d.active_color &&
+           d.supporting_information == BasicSupportingInformation::OFF);
+    // Without a text sink the names degrade to entity letters; prepare never fails.
+    assert(prepare_basic_card(fixture.store, 0, d));
+    assert(d.kind == BasicCardKind::COMBINED_PRESENCE && d.combined_presence_names().empty());
+  }
+  {
+    // The compact form the web editor saves decodes to the same names.
+    Fixture fixture(limits, "~" + std::string("switch.m%2Cswitch.j,,,,,,combined_presence,,names%3DM%252CJ"));
+    BasicCardDefinition d;
+    TextPool text;
+    assert(prepare_basic_card(fixture.store, 0, d, &text));
+    assert(d.kind == BasicCardKind::COMBINED_PRESENCE && d.entity == "switch.m,switch.j" &&
+           d.combined_presence_names() == "M,J");
+  }
+  {
+    // No entities, no names: still a native card (an empty face), never a failure.
+    Fixture bare(limits, ";;;;;;combined_presence;;");
+    BasicCardDefinition d;
+    assert(prepare_basic_card(bare.store, 0, d) && d.kind == BasicCardKind::COMBINED_PRESENCE);
+  }
+  for (bool labelled : {false, true}) {
+    Fixture fixture(limits, people + (labelled ? ";Family" : ";") + ";;;;;combined_presence;;names=M%2C%20J");
+    BasicCardDefinition d;
+    TextPool text;
+    assert(prepare_basic_card(fixture.store, 0, d, &text));
+    Arena arena;
+    Subscriptions subscriptions;
+    PageCardDependencies deps;
+    PageEntityStateRuntime graph(deps, arena, subscriptions, {32, 32, 2048});
+    assert(graph.prepare(fixture.store));
+    graph.activate_prepared(fixture.store);
+    const auto read = [&]() { return read_basic_combined_presence(d, {17, 0}, graph); };
+    const auto label = [](const BasicCardState& v) {
+      return v.formatted_label ? std::string(v.text) : std::string(v.label);
+    };
+    // Nothing known yet: every badge unavailable, the summary claims nothing.
+    auto value = read();
+    const auto& face = value.combined_presence;
+    assert(face.count == 3);
+    assert(std::strcmp(face.badges[0], "M") == 0 && std::strcmp(face.badges[1], "J") == 0 &&
+           std::strcmp(face.badges[2], "K") == 0);  // missing third name: entity letter
+    for (size_t i = 0; i < 3; ++i) assert(face.people[i] == cp::Presence::UNAVAILABLE);
+    assert(label(value) == (labelled ? "Family" : "--"));
+    // The generic reader dispatches to the same face.
+    assert(read_basic_card(d, {17, 0}, graph).combined_presence.count == 3);
+    subscriptions.send("switch.alex_presence", "", "on");
+    subscriptions.send("switch.sam_presence", "", "off");
+    subscriptions.send("switch.kim_presence", "", "unavailable");
+    value = read();
+    assert(value.combined_presence.people[0] == cp::Presence::HOME &&
+           value.combined_presence.people[1] == cp::Presence::AWAY &&
+           value.combined_presence.people[2] == cp::Presence::UNAVAILABLE);
+    assert(label(value) == (labelled ? "Family" : "1 home"));
+    subscriptions.send("switch.alex_presence", "", "off");
+    assert(label(read()) == (labelled ? "Family" : "Nobody home"));
+    subscriptions.send("switch.alex_presence", "", "on");
+    subscriptions.send("switch.sam_presence", "", "on");
+    subscriptions.send("switch.kim_presence", "", "on");
+    assert(label(read()) == (labelled ? "Family" : "All home"));
+    // Translated summary.
+    const auto translate = [](const char* key) -> const char* {
+      return std::strcmp(key, "All home") == 0 ? "Tous là" : std::strcmp(key, "%d home") == 0 ? "%d là" : nullptr;
+    };
+    assert(label(read_basic_combined_presence(d, {17, 0}, graph, translate)) == (labelled ? "Family" : "Tous là"));
+    subscriptions.send("switch.kim_presence", "", "off");
+    assert(label(read_basic_combined_presence(d, {17, 0}, graph, translate)) == (labelled ? "Family" : "2 là"));
+    // Steady-state reads allocate nothing.
+    const auto before = allocations;
+    for (int n = 0; n < 100; ++n) (void)read();
+    assert(allocations == before);
+    // A stale configuration handle reads as unavailable.
+    value = read_basic_combined_presence(d, {18, 0}, graph);
+    assert(value.combined_presence.count == 3 && value.combined_presence.people[0] == cp::Presence::UNAVAILABLE);
+    graph.retire_active();
+  }
+  {
+    // Five entities: only the first four become badges.
+    Fixture fixture(limits, "switch.a,switch.b,switch.c,switch.d,switch.e;;;;;;combined_presence;;");
+    BasicCardDefinition d;
+    assert(prepare_basic_card(fixture.store, 0, d));
+    Arena arena;
+    Subscriptions subscriptions;
+    PageCardDependencies deps;
+    PageEntityStateRuntime graph(deps, arena, subscriptions, {32, 32, 2048});
+    assert(graph.prepare(fixture.store));
+    graph.activate_prepared(fixture.store);
+    const auto value = read_basic_combined_presence(d, {17, 0}, graph);
+    assert(value.combined_presence.count == 4 && std::strcmp(value.combined_presence.badges[3], "D") == 0);
+    graph.retire_active();
+  }
+}
 void cover_status_translation_profile(const DeviceUiLimits& limits) {
   Fixture fixture(limits, "cover.room;Shutter;Auto;Auto;modal;;cover;0;label_display=status");
   BasicCardDefinition definition;
@@ -2521,6 +2623,7 @@ int main() {
     calendar_profile(limits);
     ha_calendar_profile(limits);
     solar_profile(limits);
+    combined_presence_profile(limits);
     clock_profile(limits);
     number_layout_profile(limits);
     alarm_profile(limits);

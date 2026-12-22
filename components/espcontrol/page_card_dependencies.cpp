@@ -4,6 +4,7 @@
 #include <string>
 
 #include "button_grid_subpage_parser.h"
+#include "combined_presence_logic.h"
 #include "guest_wifi_state.h"
 #include "ha_calendar_logic.h"
 #include "media_group_discovery.h"
@@ -240,8 +241,21 @@ class CardEmitter {
         });
         return ok;
       }
-      case Driver::COMBINED_PRESENCE:
-        return true;  // Rendered as a placeholder until the native card lands.
+      case Driver::COMBINED_PRESENCE: {
+        // Mirrors the Combined Presence card: up to four comma-separated
+        // presence entities (blanks skipped), each read for its state, plus
+        // the input_datetime history helpers the panel shows (if they exist).
+        bool ok = true;
+        combined_presence::for_each_entity(config.entity, [&](std::string_view id) {
+          const std::string entity(id);
+          ok = ok && pair(entity);
+          char history[128];
+          for (const bool arrived : {true, false})
+            if (combined_presence::history_entity(id, arrived, history, sizeof(history)))
+              ok = ok && pair(history);
+        });
+        return ok;
+      }
       case Driver::TIMER:
         return !starts(config.entity,"timer.") || (pair(config.entity) &&
             attributes(config.entity,{"duration","remaining","finishes_at"}) && friendly(config,config.entity));
