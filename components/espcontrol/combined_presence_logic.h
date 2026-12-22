@@ -286,6 +286,7 @@ inline time_t shift_days(time_t midnight, int days) {
 }  // namespace detail
 
 // "8:42" today, "yest. 8:42", "Sat 8:42" within the last week, else "22 Nov".
+// With use_12h the times carry " AM" / " PM" ("yest. 11:42 PM").
 // when == 0 (never) gives an em dash. tr translates "yest." and weekday keys.
 inline void format_when(time_t when, time_t now, bool use_12h, char* out, size_t cap, Translate tr = nullptr) {
   static constexpr const char* WEEKDAYS[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
@@ -298,8 +299,13 @@ inline void format_when(time_t when, time_t now, bool use_12h, char* out, size_t
     std::snprintf(out, cap, "%s", NO_TIME);
     return;
   }
-  char hm[12];
+  char hm[16];
   ha_calendar::format_hm(hm, sizeof(hm), local.tm_hour, local.tm_min, use_12h);
+  if (use_12h) {
+    // Unlike the Calendar, there is no separate unit label to carry AM / PM.
+    const size_t len = std::strlen(hm);
+    std::snprintf(hm + len, sizeof(hm) - len, "%s", local.tm_hour < 12 ? " AM" : " PM");
+  }
   const time_t today = ha_calendar::today_midnight(now);
   const time_t tomorrow = today != 0 ? detail::shift_days(today, 1) : 0;
   const time_t yesterday = today != 0 ? detail::shift_days(today, -1) : 0;

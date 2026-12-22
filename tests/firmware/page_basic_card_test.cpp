@@ -1260,6 +1260,20 @@ void combined_presence_profile(const DeviceUiLimits& limits) {
            value.combined_presence.people[1] == cp::Presence::AWAY &&
            value.combined_presence.people[2] == cp::Presence::UNAVAILABLE);
     assert(label(value) == (labelled ? "Family" : "1 home"));
+    {
+      // The paint path reads only the face, which matches the full reader.
+      BasicCombinedPresenceFace only;
+      assert(read_combined_presence_face(d, {17, 0}, graph, only));
+      assert(only.count == 3 && only.people[0] == cp::Presence::HOME && only.people[1] == cp::Presence::AWAY &&
+             only.people[2] == cp::Presence::UNAVAILABLE);
+      assert(std::strcmp(only.badges[0], "M") == 0 && std::strcmp(only.badges[2], "K") == 0);
+      const auto face_before = allocations;
+      for (int n = 0; n < 100; ++n) (void)read_combined_presence_face(d, {17, 0}, graph, only);
+      assert(allocations == face_before);
+      BasicCardDefinition other;
+      only.count = 2;
+      assert(!read_combined_presence_face(other, {17, 0}, graph, only) && only.count == 0);
+    }
     subscriptions.send("switch.alex_presence", "", "off");
     assert(label(read()) == (labelled ? "Family" : "Nobody home"));
     subscriptions.send("switch.alex_presence", "", "on");

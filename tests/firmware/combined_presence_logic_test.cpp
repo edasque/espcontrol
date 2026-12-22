@@ -192,13 +192,23 @@ void when_text() {
   format_when(local(2026, 12, 22, 8, 42), now, false, out, sizeof(out));
   assert(eq(out, "8:42"));
   format_when(local(2026, 12, 22, 20, 5), now, true, out, sizeof(out));  // same day, later (clock skew)
-  assert(eq(out, "8:05"));
+  assert(eq(out, "8:05 PM"));
+  format_when(local(2026, 12, 22, 8, 42), now, true, out, sizeof(out));
+  assert(eq(out, "8:42 AM"));
+  format_when(local(2026, 12, 22, 0, 7), now, true, out, sizeof(out));
+  assert(eq(out, "12:07 AM"));
+  format_when(local(2026, 12, 22, 12, 30), now, true, out, sizeof(out));
+  assert(eq(out, "12:30 PM"));
   format_when(local(2026, 12, 21, 23, 15), now, false, out, sizeof(out));
   assert(std::strncmp(out, "yest.", 5) == 0 && eq(out, "yest. 23:15"));
   format_when(local(2026, 12, 21, 23, 15), now, true, out, sizeof(out));
-  assert(eq(out, "yest. 11:15"));
+  assert(eq(out, "yest. 11:15 PM"));
   format_when(local(2026, 12, 19, 7, 0), now, false, out, sizeof(out));  // Saturday
   assert(eq(out, "Sat 7:00"));
+  format_when(local(2026, 12, 19, 7, 0), now, true, out, sizeof(out));
+  assert(eq(out, "Sat 7:00 AM"));
+  format_when(local(2026, 11, 22, 19, 0), now, true, out, sizeof(out));  // date form has no time
+  assert(eq(out, "22 Nov"));
   format_when(local(2026, 11, 22, 7, 0), now, false, out, sizeof(out));
   assert(eq(out, "22 Nov"));
   format_when(0, now, false, out, sizeof(out));

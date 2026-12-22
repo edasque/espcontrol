@@ -295,6 +295,11 @@ BasicCardState read_basic_solar(const BasicCardDefinition&, ConfigurationHandle,
 // Reads only this card's declared presence edges; allocates nothing.
 BasicCardState read_basic_combined_presence(const BasicCardDefinition&, ConfigurationHandle, PageEntityStateRuntime&,
                                             PageCardTranslate translate = nullptr);
+// Only the Combined Presence badges (presence and badge text per person), for
+// paint code that has no use for the rest of BasicCardState. Returns false
+// (with an empty face) for any other card kind. Allocates nothing.
+bool read_combined_presence_face(const BasicCardDefinition&, ConfigurationHandle, PageEntityStateRuntime&,
+                                 BasicCombinedPresenceFace& out);
 // Each Combined Presence person (at most four, blanks skipped) from the card's
 // declared edges: presence state plus the input_datetime history helpers.
 // Allocates nothing. Returns the number of people written.
