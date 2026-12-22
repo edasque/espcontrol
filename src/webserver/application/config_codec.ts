@@ -518,7 +518,7 @@ export function createConfigCodecFeature(
         else if (b?.type === "timer") {
             b.options = normalizeSupportingInformation("timer", b.options);
         }
-        else if (b && !normalizedSavedSensor && !normalizedSavedSwitch && !normalizedSavedAccess && !normalizedSavedOccupancy && !normalizedSavedStatic && !normalizedSavedFan && !normalizedSavedMower && b.type !== "action" && b.type !== "alarm" && b.type !== "alarm_action" && !isClimateCardType(b.type) && b.type !== "webhook" && b.type !== "media" && b.type !== "subpage" && b.type !== "image" && b.type !== "wifi_qr" && b.type !== "wifi_qr_card" && b.type !== "light_control" && b.type !== "vacuum" && b.type !== "weather" && b.type !== "solar" && b.type !== "ha_calendar" && !cardLargeNumbersSupported(b)) {
+        else if (b && !normalizedSavedSensor && !normalizedSavedSwitch && !normalizedSavedAccess && !normalizedSavedOccupancy && !normalizedSavedStatic && !normalizedSavedFan && !normalizedSavedMower && b.type !== "action" && b.type !== "alarm" && b.type !== "alarm_action" && !isClimateCardType(b.type) && b.type !== "webhook" && b.type !== "media" && b.type !== "subpage" && b.type !== "image" && b.type !== "wifi_qr" && b.type !== "wifi_qr_card" && b.type !== "light_control" && b.type !== "vacuum" && b.type !== "weather" && b.type !== "solar" && b.type !== "ha_calendar" && b.type !== "combined_presence" && !cardLargeNumbersSupported(b)) {
             b.options = "";
         }
         if (b) b.options = preserveAdditionalSupportingInformation(b, originalOptions);
@@ -747,7 +747,7 @@ export function createConfigCodecFeature(
         else if (isActionOptionSelect || isFanCardType(type)) {
             options = "";
         }
-        else if (type === "solar" || type === "ha_calendar") {
+        else if (type === "solar" || type === "ha_calendar" || type === "combined_presence") {
             var registeredButton: any = EspControlModel.cloneCardConfig(b || {});
             registeredButton.options = options;
             registeredButton.label = label;
@@ -757,7 +757,7 @@ export function createConfigCodecFeature(
             icon = registeredButton.icon;
             options = registeredButton.options;
         }
-        else if (type !== "action" && type !== "alarm_action" && !isClimateCardType(type) && type !== "cover" && type !== "garage" && type !== "gate" && type !== "webhook" && type !== "screen_lock" && type !== "media" && type !== "presence" && type !== "light_control" && type !== "fan_control" && type !== "weather" && type !== "solar" && type !== "ha_calendar" && !cardLargeNumbersSupported({ type: type, precision: precision })) {
+        else if (type !== "action" && type !== "alarm_action" && !isClimateCardType(type) && type !== "cover" && type !== "garage" && type !== "gate" && type !== "webhook" && type !== "screen_lock" && type !== "media" && type !== "presence" && type !== "light_control" && type !== "fan_control" && type !== "weather" && type !== "solar" && type !== "ha_calendar" && type !== "combined_presence" && !cardLargeNumbersSupported({ type: type, precision: precision })) {
             options = "";
         }
         if (type === "image") {

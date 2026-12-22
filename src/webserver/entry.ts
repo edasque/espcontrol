@@ -132,6 +132,7 @@ import { registerPushCardTypes } from "./cards/push";
 import { registerScreensaverCardTypes } from "./cards/screensaver";
 import { registerSolarCardTypes } from "./cards/solar";
 import { registerHaCalendarCardTypes } from "./cards/ha_calendar";
+import { registerCombinedPresenceCardTypes } from "./cards/combined_presence";
 import { registerScreenLockCardTypes } from "./cards/screen_lock";
 import { registerSensorCardTypes } from "./cards/sensor";
 import { registerSliderCardTypes } from "./cards/slider";
@@ -216,6 +217,7 @@ function registerCards(context: ApplicationContext) {
   registerScreensaverCardTypes(registry, fields);
   registerSolarCardTypes(registry, fields, cardUi);
   registerHaCalendarCardTypes(registry, fields, cardUi);
+  registerCombinedPresenceCardTypes(registry, fields, cardUi);
   registerSensorCardTypes(registry, context.configuration.options, fields, cardUi);
   registerSliderCardTypes(registry, context.configuration.modalTabs, lightCards, fields, context.controllers.settingsUi);
   registerSubpageCardTypes(registry, context.configuration.codec, context.core, context.controllers.selection, fields, cardUi);

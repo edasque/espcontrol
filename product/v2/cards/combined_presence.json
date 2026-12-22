@@ -1,0 +1,29 @@
+{
+  "label": "Combined Presence",
+  "allowInSubpage": true,
+  "domains": [
+    "switch",
+    "binary_sensor",
+    "input_boolean",
+    "person",
+    "device_tracker"
+  ],
+  "options": [
+    {
+      "name": "names",
+      "label": "Names",
+      "kind": "text"
+    }
+  ],
+  "default": {
+    "entity": "",
+    "label": "",
+    "icon": "Account",
+    "icon_on": "Auto",
+    "sensor": "",
+    "unit": "",
+    "type": "combined_presence",
+    "precision": "",
+    "options": ""
+  }
+}

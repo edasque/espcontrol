@@ -1680,6 +1680,21 @@
     }
   },
   {
+    "name": "combined_presence: default",
+    "input": "~switch.a%2Cswitch.b,,Account,Auto,,,combined_presence,,names%3DA%252CB",
+    "expected": {
+      "entity": "switch.a,switch.b",
+      "label": "",
+      "icon": "Account",
+      "icon_on": "Auto",
+      "sensor": "",
+      "unit": "",
+      "type": "combined_presence",
+      "precision": "",
+      "options": "names=A%2CB"
+    }
+  },
+  {
     "name": "local: accepted_legacy_input",
     "input": "~zoom_mute,,,,local,,local,,",
     "expected": {

@@ -57,3 +57,4 @@ This generated reference lists stable setup facts from the shared card contract.
 | GPIO Relay | gpio_relay | None | Yes | Own picker item | Mode: switch, push | Visible |
 | Solar | solar | sensor | Yes | Own picker item | Mode: live, today, flow; Production; Invert Production; Consumption; Net Production; Battery; From Grid; To Grid; Max Power (kW) | Visible |
 | Calendar | ha_calendar | calendar | Yes | Own picker item | Display Mode: default, current; Modal Layout: default, column; Minutes before event: 1, 2, 3, 5, 10 | Visible |
+| Combined Presence | combined_presence | switch, binary_sensor, input_boolean, person, device_tracker | Yes | Own picker item | Names | Visible |

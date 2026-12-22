@@ -240,6 +240,8 @@ class CardEmitter {
         });
         return ok;
       }
+      case Driver::COMBINED_PRESENCE:
+        return true;  // Rendered as a placeholder until the native card lands.
       case Driver::TIMER:
         return !starts(config.entity,"timer.") || (pair(config.entity) &&
             attributes(config.entity,{"duration","remaining","finishes_at"}) && friendly(config,config.entity));
