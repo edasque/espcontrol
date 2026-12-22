@@ -232,8 +232,8 @@ std::string today_at(int hour, int minute) {
 }
 
 void presence_panel() {
-  Fixture fixture({"~switch.marah_homekit%2Cswitch.jaime_homekit%2C%20%2Cswitch.erik_homekit,,,,,,combined_presence,,"
-                   "names%3DMarah%252CJ",
+  Fixture fixture({"~switch.alex_presence%2Cswitch.sam_presence%2C%20%2Cswitch.kim_presence,,,,,,combined_presence,,"
+                   "names%3DAlex%252CJ",
                    "switch.a;Family;;;;;combined_presence;;", "sensor.x;;;;;;sensor;;"});
   Arena arena;
   Subscriptions subscriptions;
@@ -276,9 +276,9 @@ void presence_panel() {
     assert(view && view->overlay && settings.styled.card == 0 && settings.config.type == "combined_presence");
     assert(shell_radius == 9 && clock_label == "Presence" && is(view->title_lbl, "Presence"));
     assert(view->row_count == 3);
-    assert(is(view->rows[0].name, "Marah") && is(view->rows[0].badge_text, "Ma"));
+    assert(is(view->rows[0].name, "Alex") && is(view->rows[0].badge_text, "Al"));
     assert(is(view->rows[1].name, "J") && is(view->rows[1].badge_text, "J"));
-    assert(is(view->rows[2].name, "erik_homekit") && is(view->rows[2].badge_text, "E"));
+    assert(is(view->rows[2].name, "kim_presence") && is(view->rows[2].badge_text, "K"));
     for (size_t i = 0; i < view->row_count; ++i) {
       assert(is(view->rows[i].status, "Unavailable"));
       assert(is(view->rows[i].arrived, "arrived \xE2\x80\x94") && is(view->rows[i].left, "left \xE2\x80\x94"));
@@ -287,10 +287,10 @@ void presence_panel() {
     auto* status = view->rows[0].status;
 
     // Live updates rewrite the rows in place.
-    subscriptions.send("switch.marah_homekit", "", "on");
-    subscriptions.send("switch.jaime_homekit", "", "off");
-    subscriptions.send("input_datetime.marah_homekit_last_arrived", "", today_at(8, 42));
-    subscriptions.send("input_datetime.jaime_homekit_last_away", "", today_at(20, 5));
+    subscriptions.send("switch.alex_presence", "", "on");
+    subscriptions.send("switch.sam_presence", "", "off");
+    subscriptions.send("input_datetime.alex_presence_last_arrived", "", today_at(8, 42));
+    subscriptions.send("input_datetime.sam_presence_last_away", "", today_at(20, 5));
     modal.loop();
     assert(port.view() == view && view->rows[0].status == status);
     assert(is(view->rows[0].status, "Home") && color(view->rows[0].status) == 0x2196F3);
@@ -307,12 +307,12 @@ void presence_panel() {
     assert(is(view->rows[1].left, "left 20:05"));
     // Garbage, the 1970 initial value and far-future values read as unknown.
     for (const char* bad : {"garbage", "1970-01-01 00:00:00", "2199-01-01 00:00:00", "unknown", ""}) {
-      subscriptions.send("input_datetime.marah_homekit_last_arrived", "", bad);
+      subscriptions.send("input_datetime.alex_presence_last_arrived", "", bad);
       modal.loop();
       assert(is(view->rows[0].arrived, "arrived \xE2\x80\x94"));
     }
     // Home Assistant goes away: the presence reads unavailable.
-    subscriptions.send("switch.marah_homekit", "", "unavailable");
+    subscriptions.send("switch.alex_presence", "", "unavailable");
     modal.loop();
     assert(is(view->rows[0].status, "Unavailable"));
     assert(objects(view->overlay) == widgets);

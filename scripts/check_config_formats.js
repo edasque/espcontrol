@@ -684,7 +684,7 @@ assert.strictEqual(hooks.haCalendarUrgentMinutes(calendarMinutesButton), 3, "cal
 hooks.setHaCalendarUrgentMinutes(calendarMinutesButton, 5);
 assert.strictEqual(calendarMinutesButton.options, "", "calendar minutes-before-event clears options when set back to the default");
 const combinedPresenceButton = {
-  entity: "switch.marah_homekit,switch.jaime_homekit,switch.erik_homekit",
+  entity: "switch.alex_presence,switch.sam_presence,switch.kim_presence",
   label: "",
   icon: "Account",
   icon_on: "Auto",

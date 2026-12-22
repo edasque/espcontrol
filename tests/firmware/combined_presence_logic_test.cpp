@@ -60,10 +60,10 @@ void names() {
 
 void badges() {
   char out[16];
-  badge_text("", "switch.erik_homekit", out, sizeof(out));
-  assert(eq(out, "E"));
-  badge_text("Marah", "switch.marah_homekit", out, sizeof(out));
-  assert(eq(out, "Ma"));
+  badge_text("", "switch.kim_presence", out, sizeof(out));
+  assert(eq(out, "K"));
+  badge_text("Alex", "switch.alex_presence", out, sizeof(out));
+  assert(eq(out, "Al"));
   badge_text("\xC3\x89", "switch.x", out, sizeof(out));  // "É"
   assert(eq(out, "\xC3\x89"));
   badge_text("\xC3\x89lise", "switch.x", out, sizeof(out));  // "Él"
@@ -165,15 +165,15 @@ void layout() {
 
 void history() {
   char out[96];
-  assert(history_entity("switch.marah_homekit", true, out, sizeof(out)));
-  assert(eq(out, "input_datetime.marah_homekit_last_arrived"));
-  assert(history_entity("switch.marah_homekit", false, out, sizeof(out)));
-  assert(eq(out, "input_datetime.marah_homekit_last_away"));
+  assert(history_entity("switch.alex_presence", true, out, sizeof(out)));
+  assert(eq(out, "input_datetime.alex_presence_last_arrived"));
+  assert(history_entity("switch.alex_presence", false, out, sizeof(out)));
+  assert(eq(out, "input_datetime.alex_presence_last_away"));
   assert(history_entity("person.e", false, out, sizeof(out)) && eq(out, "input_datetime.e_last_away"));
   assert(!history_entity("nodot", true, out, sizeof(out)) && out[0] == '\0');
   assert(!history_entity("switch.", true, out, sizeof(out)));
   char small[20];
-  assert(!history_entity("switch.marah_homekit", true, small, sizeof(small)) && small[0] == '\0');
+  assert(!history_entity("switch.alex_presence", true, small, sizeof(small)) && small[0] == '\0');
 
   time_t when = 0;
   assert(!parse_history("1970-01-01 00:00:00", when));

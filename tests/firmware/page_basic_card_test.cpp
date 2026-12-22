@@ -1198,7 +1198,7 @@ void solar_profile(const DeviceUiLimits& limits) {
 }
 void combined_presence_profile(const DeviceUiLimits& limits) {
   namespace cp = combined_presence;
-  const std::string people = "switch.marah_homekit,switch.jaime_homekit,switch.erik_homekit";
+  const std::string people = "switch.alex_presence,switch.sam_presence,switch.kim_presence";
   {
     Fixture fixture(limits, people + ";;Auto;Auto;sensor.x;W;combined_presence;2;names=M%2CJ%2CE");
     BasicCardDefinition d;
@@ -1247,31 +1247,31 @@ void combined_presence_profile(const DeviceUiLimits& limits) {
     const auto& face = value.combined_presence;
     assert(face.count == 3);
     assert(std::strcmp(face.badges[0], "M") == 0 && std::strcmp(face.badges[1], "J") == 0 &&
-           std::strcmp(face.badges[2], "E") == 0);  // missing third name: entity letter
+           std::strcmp(face.badges[2], "K") == 0);  // missing third name: entity letter
     for (size_t i = 0; i < 3; ++i) assert(face.people[i] == cp::Presence::UNAVAILABLE);
     assert(label(value) == (labelled ? "Family" : "--"));
     // The generic reader dispatches to the same face.
     assert(read_basic_card(d, {17, 0}, graph).combined_presence.count == 3);
-    subscriptions.send("switch.marah_homekit", "", "on");
-    subscriptions.send("switch.jaime_homekit", "", "off");
-    subscriptions.send("switch.erik_homekit", "", "unavailable");
+    subscriptions.send("switch.alex_presence", "", "on");
+    subscriptions.send("switch.sam_presence", "", "off");
+    subscriptions.send("switch.kim_presence", "", "unavailable");
     value = read();
     assert(value.combined_presence.people[0] == cp::Presence::HOME &&
            value.combined_presence.people[1] == cp::Presence::AWAY &&
            value.combined_presence.people[2] == cp::Presence::UNAVAILABLE);
     assert(label(value) == (labelled ? "Family" : "1 home"));
-    subscriptions.send("switch.marah_homekit", "", "off");
+    subscriptions.send("switch.alex_presence", "", "off");
     assert(label(read()) == (labelled ? "Family" : "Nobody home"));
-    subscriptions.send("switch.marah_homekit", "", "on");
-    subscriptions.send("switch.jaime_homekit", "", "on");
-    subscriptions.send("switch.erik_homekit", "", "on");
+    subscriptions.send("switch.alex_presence", "", "on");
+    subscriptions.send("switch.sam_presence", "", "on");
+    subscriptions.send("switch.kim_presence", "", "on");
     assert(label(read()) == (labelled ? "Family" : "All home"));
     // Translated summary.
     const auto translate = [](const char* key) -> const char* {
       return std::strcmp(key, "All home") == 0 ? "Tous là" : std::strcmp(key, "%d home") == 0 ? "%d là" : nullptr;
     };
     assert(label(read_basic_combined_presence(d, {17, 0}, graph, translate)) == (labelled ? "Family" : "Tous là"));
-    subscriptions.send("switch.erik_homekit", "", "off");
+    subscriptions.send("switch.kim_presence", "", "off");
     assert(label(read_basic_combined_presence(d, {17, 0}, graph, translate)) == (labelled ? "Family" : "2 là"));
     // Steady-state reads allocate nothing.
     const auto before = allocations;
