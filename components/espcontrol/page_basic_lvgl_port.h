@@ -34,6 +34,7 @@
 #include "page_media_group.h"
 #include "page_media_label.h"
 #include "page_qr_tile_view.h"
+#include "page_combined_presence_draw.h"
 #include "page_solar_card_draw.h"
 #include "weather_condition_maps_generated.h"
 #include "wind_direction.h"
@@ -119,6 +120,8 @@ struct PageBasicActions {
   void (*ha_calendar)(void*, PageBindingToken){nullptr};
   // Optional Solar card tap (breakdown panel). Null leaves the card inert.
   void (*solar)(void*, PageBindingToken){nullptr};
+  // Optional Combined Presence card tap (arrived/left panel). Null leaves the card inert.
+  void (*combined_presence)(void*, PageBindingToken){nullptr};
 };
 inline const lv_style_transition_dsc_t *page_basic_push_transition() {
   static const lv_style_prop_t properties[]={LV_STYLE_BG_COLOR,LV_STYLE_PROP_INV};
@@ -570,6 +573,14 @@ class PageBasicLvglPort final:public PageRendererPort {
           for (const auto* key : {"Live", "Today", "Solar", "Solar Today"}) {
             const auto* caption = theme_.translate ? theme_.translate(key) : nullptr;
             label_capacity = std::max(label_capacity, std::strlen(caption ? caption : key) + 1);
+          }
+        }
+        if (view.kind == BasicCardKind::COMBINED_PRESENCE) {
+          // Badges need the draw surface; without it the card shows its icon
+          // and summary, so a missing surface never fails here.
+          for (const auto* key : {"All home", "Nobody home", "%d home"}) {
+            const auto* caption = theme_.translate ? theme_.translate(key) : nullptr;
+            label_capacity = std::max(label_capacity, std::strlen(caption ? caption : key) + 2);
           }
         }
         if (view.kind == BasicCardKind::CLEANING) {
@@ -1109,6 +1120,7 @@ class PageBasicLvglPort final:public PageRendererPort {
           s.definition->definition.kind == BasicCardKind::WIFI_QR ||
           (s.definition->definition.kind == BasicCardKind::HA_CALENDAR && actions_.ha_calendar) ||
           (s.definition->definition.kind == BasicCardKind::SOLAR && actions_.solar) ||
+          (s.definition->definition.kind == BasicCardKind::COMBINED_PRESENCE && actions_.combined_presence) ||
           (s.definition->definition.kind == BasicCardKind::CLEANING &&
            s.definition->definition.cleaning.mode != cleaning::Mode::STATUS) ||
           s.definition->definition.opens_subpage() ||
@@ -1463,6 +1475,7 @@ class PageBasicLvglPort final:public PageRendererPort {
            definition.kind == BasicCardKind::TEXT || definition.kind == BasicCardKind::DURATION ||
            definition.kind == BasicCardKind::CLOCK || definition.kind == BasicCardKind::CALENDAR ||
            definition.kind == BasicCardKind::HA_CALENDAR || definition.kind == BasicCardKind::SOLAR ||
+           definition.kind == BasicCardKind::COMBINED_PRESENCE ||
            definition.kind == BasicCardKind::STATUS || definition.kind == BasicCardKind::WEATHER ||
            definition.kind == BasicCardKind::FORECAST || definition.kind == BasicCardKind::FLIGHTS ||
            definition.kind == BasicCardKind::IMAGE)
@@ -1589,6 +1602,8 @@ class PageBasicLvglPort final:public PageRendererPort {
     if(definition.kind==BasicCardKind::FORECAST)update_forecast(s);
     else if (definition.kind == BasicCardKind::SOLAR)
       update_solar(s);
+    else if (definition.kind == BasicCardKind::COMBINED_PRESENCE)
+      update_combined_presence(s);
     else if (definition.kind == BasicCardKind::IMAGE)
       update_image(s, value);
     else if (inline_qr)
@@ -3145,6 +3160,35 @@ class PageBasicLvglPort final:public PageRendererPort {
                     fields, definition.solar.mode, definition.solar.invert, definition.solar.max_power_kw(),
                     solar_flow(shell), shell.definition->off, style);
   }
+  // Combined Presence: badges on the borrowed draw surface; the summary is
+  // the slot label. Without a surface the icon and summary remain.
+  void update_combined_presence(Shell& shell) {
+    const auto& w = widgets_[shell.index];
+    if (!w.forecast) return;
+    for (auto* object : {w.icon, w.sensor_container}) espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(object, true);
+    espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(w.forecast, false);
+    lv_obj_invalidate(w.forecast);
+  }
+  void combined_presence_event(Shell& shell, lv_event_t* event) {
+    if (lv_event_get_code(event) != LV_EVENT_DRAW_MAIN || !shell.definition) return;
+    const auto& w = widgets_[shell.index];
+    const auto& definition = shell.definition->definition;
+    const auto value =
+        read_basic_combined_presence(definition, {shell.token.configuration, shell.token.card}, state_);
+    PageCombinedPresenceDrawStyle style;
+    style.fonts[0] = theme_.cover_artist_font;
+    style.fonts[1] = theme_.media_title_font;
+    style.fonts[2] = theme_.label_font ? theme_.label_font : lv_obj_get_style_text_font(w.label, LV_PART_MAIN);
+    style.fonts[3] = theme_.forecast_small_font;
+    style.foreground = shell.foreground;
+    style.accent = definition.custom_on ? correct_display_color(definition.on_color, theme_.red_percent,
+                                                                theme_.green_percent, theme_.blue_percent)
+                                        : theme_.active;
+    lv_area_t area;
+    lv_obj_get_coords(w.forecast, &area);
+    const auto& face = value.combined_presence;
+    page_combined_presence_draw(lv_event_get_layer(event), area, face.people, face.badges, face.count, style);
+  }
   static void forecast_event(lv_event_t* event) {
     auto* shell = static_cast<Shell*>(lv_event_get_user_data(event));
     auto* port = shell->port;
@@ -3164,6 +3208,10 @@ class PageBasicLvglPort final:public PageRendererPort {
     }
     if (shell->definition && shell->definition->definition.kind == BasicCardKind::SOLAR) {
       port->solar_event(*shell, event);
+      return;
+    }
+    if (shell->definition && shell->definition->definition.kind == BasicCardKind::COMBINED_PRESENCE) {
+      port->combined_presence_event(*shell, event);
       return;
     }
     if (lv_event_get_code(event) != LV_EVENT_DRAW_MAIN || !shell->frame) return;
@@ -3389,6 +3437,10 @@ class PageBasicLvglPort final:public PageRendererPort {
     }
     if (definition.kind == BasicCardKind::SOLAR) {
       if (port->actions_.solar) port->actions_.solar(port->actions_.owner, origin);
+      return;
+    }
+    if (definition.kind == BasicCardKind::COMBINED_PRESENCE) {
+      if (port->actions_.combined_presence) port->actions_.combined_presence(port->actions_.owner, origin);
       return;
     }
     if (definition.kind == BasicCardKind::WIFI_QR) {

@@ -516,6 +516,16 @@ bool prepare_basic_card(const PageStore& store, CardId id, BasicCardDefinition& 
     out.icon = out.icon_on = "Solar Power";
     out.default_label = "Solar";
     out.supporting_information = BasicSupportingInformation::OFF;
+  } else if (type == "combined_presence") {
+    // Entities stay comma-separated in the entity field; names are decoded once
+    // into preparation storage. A failed copy only loses the names (badges fall
+    // back to entity letters): this card never fails preparation.
+    out.kind = BasicCardKind::COMBINED_PRESENCE;
+    if (!copy(cfg_option_value(options, "names"), out.text_input)) out.text_input = {};
+    out.sensor = {};
+    out.unit = {};
+    out.icon = out.icon_on = "Account";
+    out.supporting_information = BasicSupportingInformation::OFF;
   } else if (type == "vacuum" || type == "lawn_mower") {
     const bool mower = type == "lawn_mower";
     out.kind = BasicCardKind::CLEANING;
@@ -970,6 +980,29 @@ BasicCardState read_basic_solar(const BasicCardDefinition& card, ConfigurationHa
   solar::battery_corner(fields[solar::BATTERY], result.solar.corner, sizeof(result.solar.corner));
   return result;
 }
+BasicCardState read_basic_combined_presence(const BasicCardDefinition& card, ConfigurationHandle handle,
+                                            PageEntityStateRuntime& state, PageCardTranslate translate) {
+  namespace cp = combined_presence;
+  BasicCardState result;
+  if (card.kind != BasicCardKind::COMBINED_PRESENCE) return result;
+  auto& face = result.combined_presence;
+  cp::for_each_entity(card.entity, [&](std::string_view entity) {
+    const size_t i = face.count++;
+    const auto primary = find(state, handle, entity);
+    face.people[i] = primary.status == PageEntityStatus::AVAILABLE
+                         ? cp::presence_from_state(trim(primary.value.substr(0, HA_SHORT_STATE_MAX_LEN)))
+                         : cp::Presence::UNAVAILABLE;
+    cp::badge_text(cp::name_at(card.combined_presence_names(), i), entity, face.badges[i], sizeof(face.badges[i]));
+  });
+  result.numeric = false;
+  if (!card.label.empty()) {
+    result.label = card.label;
+  } else {
+    cp::summary_text(cp::summarize(face.people, face.count), result.text, sizeof(result.text), translate);
+    result.formatted_label = true;
+  }
+  return result;
+}
 BasicCardState read_basic_ha_calendar(const BasicCardDefinition& card, ConfigurationHandle handle,
                                       PageEntityStateRuntime& state, PageCardTranslate translate,
                                       PageHaCalendarRuntime* runtime) {
@@ -1150,6 +1183,7 @@ static BasicCardState read_basic_card_base(
   if (card.kind == BasicCardKind::HA_CALENDAR)
     return read_basic_ha_calendar(card, handle, state, translate, ha_calendar_owner);
   if (card.kind == BasicCardKind::SOLAR) return read_basic_solar(card, handle, state, translate);
+  if (card.kind == BasicCardKind::COMBINED_PRESENCE) return read_basic_combined_presence(card, handle, state, translate);
   if (card.kind == BasicCardKind::CALENDAR) {
     const auto text = format_calendar_card(calendar ? calendar->read(handle) : PageCalendarState{},
                                            card.calendar_time, translate);

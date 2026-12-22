@@ -349,8 +349,30 @@ void solar_entities() {
   assert(declarations(";;;;;;solar;;p=a,production=b,c=a")==expected({"sensor.a"}));
   assert(declarations(";;;;;;solar;;mode=live").empty());
 }
+void combined_presence_entities() {
+  // Each person: their presence state plus the two history helpers.
+  const auto expected=[](std::initializer_list<const char*> objects){
+    std::set<std::string> result;
+    for (const auto* object : objects) {
+      result.insert(std::string("switch.")+object+"/");
+      result.insert(std::string("input_datetime.")+object+"_last_arrived/");
+      result.insert(std::string("input_datetime.")+object+"_last_away/");
+    }
+    return result;
+  };
+  const auto three=declarations("switch.m,switch.j,switch.e;;;;;;combined_presence;;");
+  assert(three==expected({"m","j","e"}) && three.size()==9);
+  // At most four people, blanks skipped: 12 channels.
+  const auto five=declarations("switch.a,switch.b, ,switch.c,,switch.d,switch.e;;;;;;combined_presence;;");
+  assert(five==expected({"a","b","c","d"}) && five.size()==12);
+  assert(declarations(" switch.a , ;;;;;;combined_presence;;")==expected({"a"}));
+  // An id without an object id still reserves its own state, but no helpers.
+  assert(declarations("nodot;;;;;;combined_presence;;")==std::set<std::string>{"nodot/"});
+  assert(declarations(";;;;;;combined_presence;;").empty());
+}
 }  // namespace
 int main() {
+  combined_presence_entities();
   solar_entities();
   ha_calendar_entities();
   reordered_retained_card_membership();
