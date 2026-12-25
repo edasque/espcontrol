@@ -2,13 +2,16 @@
 #define ESPCONTROL_SUN_CALC_H
 
 #pragma once
-#include <string>
-#include <cstdint>
+#include <cctype>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <cctype>
-#include <cstdio>
+#include <string>
+#include <string_view>
+
+#include "timezone_offset.h"
 
 #if defined(USE_ESP_IDF)
 #include <esp_sntp.h>
@@ -175,36 +178,14 @@ inline bool timezone_is_homeassistant_auto(const std::string &tz_option) {
 }
 
 // Morocco pauses UTC+1 during Ramadan. POSIX TZ strings cannot represent these
-// lunar-calendar transitions, so keep the known UTC transition windows explicit.
+// lunar-calendar transitions, or the country's switch to permanent UTC on 20
+// September 2026, so keep the known UTC transition windows explicit. The
+// permanent-UTC transition is 02:00 local time, or 01:00 UTC.
 static const TzUtcRange CASABLANCA_UTC_PAUSES[] = {
   {{2024, 3, 10, 2, 0}, {2024, 4, 14, 2, 0}},
   {{2025, 2, 23, 2, 0}, {2025, 4, 6, 2, 0}},
   {{2026, 2, 15, 2, 0}, {2026, 3, 22, 2, 0}},
-  {{2027, 2, 7, 2, 0}, {2027, 3, 14, 2, 0}},
-  {{2028, 1, 23, 2, 0}, {2028, 3, 5, 2, 0}},
-  {{2029, 1, 14, 2, 0}, {2029, 2, 18, 2, 0}},
-  {{2029, 12, 30, 2, 0}, {2030, 2, 10, 2, 0}},
-  {{2030, 12, 22, 2, 0}, {2031, 1, 26, 2, 0}},
-  {{2031, 12, 14, 2, 0}, {2032, 1, 18, 2, 0}},
-  {{2032, 11, 28, 2, 0}, {2033, 1, 9, 2, 0}},
-  {{2033, 11, 20, 2, 0}, {2033, 12, 25, 2, 0}},
-  {{2034, 11, 5, 2, 0}, {2034, 12, 17, 2, 0}},
-  {{2035, 10, 28, 2, 0}, {2035, 12, 9, 2, 0}},
-  {{2036, 10, 19, 2, 0}, {2036, 11, 23, 2, 0}},
-  {{2037, 10, 4, 2, 0}, {2037, 11, 15, 2, 0}},
-  {{2038, 9, 26, 2, 0}, {2038, 10, 31, 2, 0}},
-  {{2039, 9, 18, 2, 0}, {2039, 10, 23, 2, 0}},
-  {{2040, 9, 2, 2, 0}, {2040, 10, 14, 2, 0}},
-  {{2041, 8, 25, 2, 0}, {2041, 9, 29, 2, 0}},
-  {{2042, 8, 10, 2, 0}, {2042, 9, 21, 2, 0}},
-  {{2043, 8, 2, 2, 0}, {2043, 9, 13, 2, 0}},
-  {{2044, 7, 24, 2, 0}, {2044, 8, 28, 2, 0}},
-  {{2045, 7, 9, 2, 0}, {2045, 8, 20, 2, 0}},
-  {{2046, 7, 1, 2, 0}, {2046, 8, 5, 2, 0}},
-  {{2047, 6, 23, 2, 0}, {2047, 7, 28, 2, 0}},
-  {{2048, 6, 7, 2, 0}, {2048, 7, 19, 2, 0}},
-  {{2049, 5, 30, 2, 0}, {2049, 7, 4, 2, 0}},
-  {{2050, 5, 15, 2, 0}, {2050, 6, 26, 2, 0}},
+  {{2026, 9, 20, 1, 0}, {2051, 1, 1, 0, 0}},
 };
 
 static constexpr int CASABLANCA_UTC_PAUSE_COUNT =
@@ -271,9 +252,16 @@ inline const char* current_posix_tz(const std::string &tz_id) {
   return resolve_posix_tz_at_utc(tz_id, utc_point_from_tm(utc_tm));
 }
 
+#if defined(USE_TIME_TIMEZONE)
+inline bool set_global_timezone_from_posix(const char *posix);
+#endif
+
 inline const char* apply_timezone(const std::string &tz_option) {
   std::string tz_id = timezone_id_from_option(tz_option);
   const char* posix = current_posix_tz(tz_id);
+#if defined(USE_TIME_TIMEZONE)
+  set_global_timezone_from_posix(posix);
+#endif
   setenv("TZ", posix, 1);
   tzset();
   return posix;
@@ -285,29 +273,7 @@ inline const char* apply_configured_timezone(const std::string &tz_option) {
 }
 
 #if defined(USE_TIME_TIMEZONE)
-inline bool timezone_dst_rule_equal(const esphome::time::DSTRule &a,
-                                    const esphome::time::DSTRule &b) {
-  return a.time_seconds == b.time_seconds &&
-         a.day == b.day &&
-         a.type == b.type &&
-         a.month == b.month &&
-         a.week == b.week &&
-         a.day_of_week == b.day_of_week;
-}
-
-inline bool parsed_timezone_equal(const esphome::time::ParsedTimezone &a,
-                                  const esphome::time::ParsedTimezone &b) {
-  return a.std_offset_seconds == b.std_offset_seconds &&
-         a.dst_offset_seconds == b.dst_offset_seconds &&
-         timezone_dst_rule_equal(a.dst_start, b.dst_start) &&
-         timezone_dst_rule_equal(a.dst_end, b.dst_end);
-}
-
-inline bool posix_timezone_matches_global(const char *posix) {
-  esphome::time::ParsedTimezone parsed{};
-  if (!esphome::time::parse_posix_tz(posix, parsed)) return false;
-  return parsed_timezone_equal(parsed, esphome::time::get_global_tz());
-}
+inline bool posix_timezone_matches_global(const char *posix);
 #endif
 
 inline std::string effective_timezone_option(const std::string &tz_option) {
@@ -325,155 +291,98 @@ inline std::string effective_timezone_option(const std::string &tz_option) {
   return ESPCONTROL_FALLBACK_TIMEZONE_OPTION;
 }
 
-struct TzPosixTransitionRule {
-  int month;
-  int week;
-  int day;
-  int seconds;
-};
-
-inline bool parse_tz_int(const char *text, size_t &idx, int &value) {
-  if (!std::isdigit(static_cast<unsigned char>(text[idx]))) return false;
-  value = 0;
-  while (std::isdigit(static_cast<unsigned char>(text[idx]))) {
-    value = value * 10 + (text[idx] - '0');
-    idx++;
+#if defined(USE_TIME_TIMEZONE)
+inline bool set_global_timezone_from_posix(const char *posix) {
+  int std_offset_seconds = 0;
+  int dst_offset_seconds = 0;
+  bool has_dst = false;
+  TzPosixTransitionRule start_rule = {};
+  TzPosixTransitionRule end_rule = {};
+  if (!parse_posix_tz_rule(posix, std_offset_seconds, has_dst,
+                           dst_offset_seconds, start_rule, end_rule)) {
+    return false;
   }
+
+  esphome::time::ParsedTimezone parsed{};
+  parsed.std_offset_seconds = std_offset_seconds;
+  parsed.dst_offset_seconds = dst_offset_seconds;
+  if (has_dst) {
+    parsed.dst_start.time_seconds = start_rule.seconds;
+    parsed.dst_start.type = esphome::time::DSTRuleType::MONTH_WEEK_DAY;
+    parsed.dst_start.month = start_rule.month;
+    parsed.dst_start.week = start_rule.week;
+    parsed.dst_start.day_of_week = start_rule.day;
+    parsed.dst_end.time_seconds = end_rule.seconds;
+    parsed.dst_end.type = esphome::time::DSTRuleType::MONTH_WEEK_DAY;
+    parsed.dst_end.month = end_rule.month;
+    parsed.dst_end.week = end_rule.week;
+    parsed.dst_end.day_of_week = end_rule.day;
+  }
+  esphome::time::set_global_tz(parsed);
   return true;
 }
 
-inline void skip_posix_tz_name(const char *text, size_t &idx) {
-  if (text[idx] == '<') {
-    idx++;
-    while (text[idx] && text[idx] != '>') idx++;
-    if (text[idx] == '>') idx++;
-    return;
+inline bool posix_timezone_matches_global(const char *posix) {
+  int std_offset_seconds = 0;
+  int dst_offset_seconds = 0;
+  bool has_dst = false;
+  TzPosixTransitionRule start_rule = {};
+  TzPosixTransitionRule end_rule = {};
+  if (!parse_posix_tz_rule(posix, std_offset_seconds, has_dst,
+                           dst_offset_seconds, start_rule, end_rule)) {
+    return false;
   }
-  while (std::isalpha(static_cast<unsigned char>(text[idx]))) idx++;
+
+  const auto &global = esphome::time::get_global_tz();
+  if (global.std_offset_seconds != std_offset_seconds ||
+      global.dst_offset_seconds != dst_offset_seconds ||
+      global.dst_start.type != (has_dst ? esphome::time::DSTRuleType::MONTH_WEEK_DAY
+                                        : esphome::time::DSTRuleType::NONE)) {
+    return false;
+  }
+  if (!has_dst) return true;
+
+  return global.dst_start.time_seconds == start_rule.seconds &&
+         global.dst_start.month == start_rule.month &&
+         global.dst_start.week == start_rule.week &&
+         global.dst_start.day_of_week == start_rule.day &&
+         global.dst_end.time_seconds == end_rule.seconds &&
+         global.dst_end.month == end_rule.month &&
+         global.dst_end.week == end_rule.week &&
+         global.dst_end.day_of_week == end_rule.day;
 }
+#endif
 
-inline bool parse_posix_time_seconds(const char *text, size_t &idx, int &seconds) {
-  int sign = 1;
-  if (text[idx] == '-') {
-    sign = -1;
-    idx++;
-  } else if (text[idx] == '+') {
-    idx++;
-  }
-
-  int hours = 0;
-  if (!parse_tz_int(text, idx, hours)) return false;
-
-  int minutes = 0;
-  int secs = 0;
-  if (text[idx] == ':') {
-    idx++;
-    if (!parse_tz_int(text, idx, minutes)) return false;
-    if (text[idx] == ':') {
-      idx++;
-      if (!parse_tz_int(text, idx, secs)) return false;
+// Borrow the option or firmware ROM. Never retain a view into a temporary option.
+inline std::string_view effective_timezone_view(std::string_view option) {
+  if (option != ESPCONTROL_AUTO_TIMEZONE_OPTION) return option;
+#if defined(USE_TIME_TIMEZONE)
+  const time_t now = time(nullptr);
+  struct tm utc_tm;
+  if (gmtime_r(&now, &utc_tm)) {
+    for (const auto& zone : TZ_COORDS) {
+      const char* posix = std::string_view(zone.tz) == "Africa/Casablanca" &&
+                                  casablanca_pause_at_utc(utc_point_from_tm(utc_tm))
+                              ? "GMT0"
+                              : zone.posix_tz;
+      if (posix_timezone_matches_global(posix)) return zone.tz;
     }
   }
-
-  seconds = sign * (hours * 3600 + minutes * 60 + secs);
-  return true;
+#endif
+  return ESPCONTROL_FALLBACK_TIMEZONE_OPTION;
 }
-
-inline bool parse_posix_m_rule(const char *text, size_t &idx,
-                               TzPosixTransitionRule &rule) {
-  if (text[idx] != 'M') return false;
-  idx++;
-  if (!parse_tz_int(text, idx, rule.month) || text[idx] != '.') return false;
-  idx++;
-  if (!parse_tz_int(text, idx, rule.week) || text[idx] != '.') return false;
-  idx++;
-  if (!parse_tz_int(text, idx, rule.day)) return false;
-  rule.seconds = 2 * 3600;
-  if (text[idx] == '/') {
-    idx++;
-    if (!parse_posix_time_seconds(text, idx, rule.seconds)) return false;
+inline std::string_view timezone_id_view(std::string_view option) {
+  option = effective_timezone_view(option);
+  return option.substr(0, option.find(" ("));
+}
+inline const char* timezone_posix_view(std::string_view id, time_t epoch) {
+  if (id == "Africa/Casablanca") {
+    struct tm utc_tm;
+    if (gmtime_r(&epoch, &utc_tm) && casablanca_pause_at_utc(utc_point_from_tm(utc_tm))) return "GMT0";
   }
-  return true;
-}
-
-inline bool parse_posix_tz_rule(const char *posix,
-                                int &std_offset_seconds,
-                                bool &has_dst,
-                                int &dst_offset_seconds,
-                                TzPosixTransitionRule &start_rule,
-                                TzPosixTransitionRule &end_rule) {
-  size_t idx = 0;
-  skip_posix_tz_name(posix, idx);
-  if (!parse_posix_time_seconds(posix, idx, std_offset_seconds)) return false;
-
-  has_dst = false;
-  dst_offset_seconds = std_offset_seconds;
-  if (!posix[idx]) return true;
-
-  skip_posix_tz_name(posix, idx);
-  if (posix[idx] != ',') {
-    if (!parse_posix_time_seconds(posix, idx, dst_offset_seconds)) return false;
-  } else {
-    dst_offset_seconds = std_offset_seconds - 3600;
-  }
-
-  if (posix[idx] != ',') return true;
-  idx++;
-  if (!parse_posix_m_rule(posix, idx, start_rule) || posix[idx] != ',') return false;
-  idx++;
-  if (!parse_posix_m_rule(posix, idx, end_rule)) return false;
-  has_dst = true;
-  return true;
-}
-
-inline bool tz_is_leap_year(int year) {
-  return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-}
-
-inline int tz_days_in_month(int year, int month) {
-  static const int DAYS[] = {0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-  if (month == 2 && tz_is_leap_year(year)) return 29;
-  return DAYS[month];
-}
-
-inline int64_t tz_days_before_year(int year) {
-  int64_t days = 0;
-  for (int y = 1970; y < year; y++) days += tz_is_leap_year(y) ? 366 : 365;
-  return days;
-}
-
-inline int64_t tz_epoch_utc(int year, int month, int day, int seconds_of_day) {
-  int64_t days = tz_days_before_year(year);
-  for (int m = 1; m < month; m++) days += tz_days_in_month(year, m);
-  days += day - 1;
-  return days * 86400 + seconds_of_day;
-}
-
-inline int tz_day_of_week(int year, int month, int day) {
-  int64_t days = tz_days_before_year(year);
-  for (int m = 1; m < month; m++) days += tz_days_in_month(year, m);
-  days += day - 1;
-  return static_cast<int>((days + 4) % 7);
-}
-
-inline int tz_transition_day_of_month(int year, const TzPosixTransitionRule &rule) {
-  int first_dow = tz_day_of_week(year, rule.month, 1);
-  int day = 1 + ((rule.day - first_dow + 7) % 7) + (rule.week - 1) * 7;
-  int dim = tz_days_in_month(year, rule.month);
-  if (rule.week == 5) {
-    while (day + 7 <= dim) day += 7;
-    if (day > dim) day -= 7;
-  } else if (day > dim) {
-    day -= 7;
-  }
-  return day;
-}
-
-inline int64_t tz_transition_utc_epoch(int year,
-                                       const TzPosixTransitionRule &rule,
-                                       int before_offset_seconds) {
-  int day = tz_transition_day_of_month(year, rule);
-  return tz_epoch_utc(year, rule.month, day, rule.seconds) + before_offset_seconds;
+  for (const auto& zone : TZ_COORDS)
+    if (id == zone.tz) return zone.posix_tz;
+  return "UTC0";
 }
 
 inline bool timezone_offset_minutes_at_utc(const std::string &tz_option,
@@ -485,28 +394,7 @@ inline bool timezone_offset_minutes_at_utc(const std::string &tz_option,
   gmtime_r(&epoch, &utc_tm);
   const char *posix = resolve_posix_tz_at_utc(tz_id, utc_point_from_tm(utc_tm));
 
-  int std_offset_seconds = 0;
-  int dst_offset_seconds = 0;
-  bool has_dst = false;
-  TzPosixTransitionRule start_rule = {};
-  TzPosixTransitionRule end_rule = {};
-  if (!parse_posix_tz_rule(posix, std_offset_seconds, has_dst,
-                           dst_offset_seconds, start_rule, end_rule)) {
-    return false;
-  }
-
-  int offset_seconds = std_offset_seconds;
-  if (has_dst) {
-    int year = utc_tm.tm_year + 1900;
-    int64_t start = tz_transition_utc_epoch(year, start_rule, std_offset_seconds);
-    int64_t end = tz_transition_utc_epoch(year, end_rule, dst_offset_seconds);
-    int64_t t = static_cast<int64_t>(epoch);
-    bool in_dst = start <= end ? (t >= start && t < end) : (t >= start || t < end);
-    if (in_dst) offset_seconds = dst_offset_seconds;
-  }
-
-  offset_minutes = -offset_seconds / 60;
-  return true;
+  return timezone_posix_offset_minutes(posix, epoch, offset_minutes);
 }
 
 template <typename TimeT>

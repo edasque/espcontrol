@@ -64,7 +64,6 @@ esphome:
   platformio_options:
     build_flags:
       - "-DBOARD_HAS_PSRAM"
-      - "-DESPCONTROL_DISABLE_TODO=1"
       - "-DESPCONTROL_MAX_GRID_SLOTS=15"
       # grid_phase2 is a very large function; on this device's pinned Xtensa
       # toolchain its literal pool overflows l32r range at link time

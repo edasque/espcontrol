@@ -5,21 +5,27 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
-const { loadBundledWebSource } = require("./web_source");
+const { loadBuiltWebSource } = require("./web_source");
 
 const ROOT = path.resolve(__dirname, "..");
-const SOURCE = path.join(ROOT, "src", "webserver", "entry.js");
-const COMPAT_FIXTURES = path.join(ROOT, "compatibility", "fixtures", "product_compatibility.json");
+const SOURCE = path.join(ROOT, "src", "webserver", "entry.ts");
+const COMPAT_FIXTURES = path.join(ROOT, "product", "v2", "product_compatibility.json");
 const CONFIG_DIR = path.join(ROOT, "common", "config");
 const CARD_NORMALIZATION_FIXTURES = path.join(ROOT, "common", "config", "card_normalization_fixtures.json");
 const IMAGE_CARD_NORMALIZATION_FIXTURES = path.join(ROOT, "common", "config", "image_card_normalization_fixtures.json");
+const CARD_CONTRACT = JSON.parse(fs.readFileSync(path.join(ROOT, "product", "v2", "card_contract.json"), "utf8"));
 
-function loadHooks(search) {
+function loadHooks(search, grid) {
+  const params = new URLSearchParams(search || "");
   const sandbox = {
     __ESPCONTROL_TEST_HOOKS__: {},
     console: { log() {}, warn() {}, error() {} },
     location: { search: search || "" },
     URLSearchParams,
+    TextEncoder,
+    TextDecoder,
+    atob,
+    btoa,
     setTimeout,
     clearTimeout,
     requestAnimationFrame(fn) { return setTimeout(fn, 0); },
@@ -29,128 +35,15 @@ function loadHooks(search) {
       addEventListener() {},
     },
   };
+  const device = params.get("device");
+  if (device) sandbox.__ESPCONTROL_DEVICE_PROFILE__ = device;
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(loadBundledWebSource(), sandbox, { filename: SOURCE });
+  vm.runInContext(loadBuiltWebSource(), sandbox, { filename: SOURCE });
+  if (grid) {
+    sandbox.__ESPCONTROL_TEST_HOOKS__.config.setGridDimensions(grid.cols, grid.rows);
+  }
   return sandbox.__ESPCONTROL_TEST_HOOKS__.config;
-}
-
-function splitFields(value, delim) {
-  const out = [];
-  let start = 0;
-  while (start <= value.length) {
-    let end = value.indexOf(delim, start);
-    if (end < 0) end = value.length;
-    out.push(value.slice(start, end));
-    start = end + 1;
-  }
-  return out;
-}
-
-function decodeField(value) {
-  return String(value || "").replace(/%([0-9a-fA-F]{2})/g, (_, hex) => {
-    return String.fromCharCode(parseInt(hex, 16));
-  });
-}
-
-function subpageTypeFromCode(code) {
-  return {
-    A: "action",
-    U: "option_select",
-    D: "calendar",
-    CK: "clock",
-    T: "timezone",
-    S: "sensor",
-    LS: "local_sensor",
-    X: "door_window",
-    PR: "presence",
-    W: "weather",
-    F: "weather_forecast",
-    B: "fan_switch",
-    J: "fan_speed",
-    FC: "fan_control",
-    O: "fan_oscillate",
-    E: "fan_direction",
-    Z: "fan_preset",
-    V: "light_brightness",
-    Q: "light_switch",
-    Y: "alarm",
-    AA: "alarm_action",
-    L: "slider",
-    C: "cover",
-    N: "light_temperature",
-    R: "garage",
-    GT: "gate",
-    K: "lock",
-    LM: "lawn_mower",
-    M: "media",
-    H: "climate",
-    HC: "climate_control",
-    WH: "webhook",
-    P: "push",
-    SL: "screen_lock",
-    I: "internal",
-    G: "subpage",
-  }[code || ""] || (code || "");
-}
-
-function firmwareParseButtonConfig(str) {
-  const compact = str && str[0] === "~";
-  const parts = compact ? splitFields(str.slice(1), ",").map(decodeField) : splitFields(str || "", ";");
-  return {
-    entity: parts[0] || "",
-    label: parts[1] || "",
-    icon: parts[2] || "",
-    icon_on: parts[3] || "",
-    sensor: parts[4] || "",
-    unit: parts[5] || "",
-    type: parts[6] || "",
-    precision: parts[7] || "",
-    options: parts[8] || "",
-  };
-}
-
-function firmwareParseSubpageConfig(str) {
-  if (!str) return { order: [], buttons: [] };
-  const compact = str[0] === "~";
-  const body = compact ? str.slice(1) : str;
-  const pipes = splitFields(body, "|");
-  const order = pipes[0] ? pipes[0].split(",").map((s) => {
-    const token = s.trim();
-    const eq = token.indexOf("=");
-    return eq >= 0 ? token.slice(0, eq) : token;
-  }) : [];
-  const buttons = [];
-  for (let i = 1; i < pipes.length; i++) {
-    if (compact) {
-      const f = splitFields(pipes[i], ",");
-      buttons.push({
-        type: subpageTypeFromCode(f[0] || ""),
-        entity: decodeField(f[1]),
-        label: decodeField(f[2]),
-        icon: decodeField(f[3]) || "Auto",
-        icon_on: decodeField(f[4]) || "Auto",
-        sensor: decodeField(f[5]),
-        unit: decodeField(f[6]),
-        precision: decodeField(f[7]),
-        options: decodeField(f[8]),
-      });
-    } else {
-      const f = splitFields(pipes[i], ":");
-      buttons.push({
-        entity: f[0] || "",
-        label: f[1] || "",
-        icon: f[2] || "Auto",
-        icon_on: f[3] || "Auto",
-        sensor: f[4] || "",
-        unit: f[5] || "",
-        type: f[6] || "",
-        precision: f[7] || "",
-        options: f[8] || "",
-      });
-    }
-  }
-  return { order, buttons };
 }
 
 function buttonShape(b) {
@@ -178,7 +71,6 @@ function assertButtonRoundTrip(hooks, name, button, expectCompact) {
   const encoded = hooks.serializeButtonConfig(button);
   assert.strictEqual(encoded[0] === "~", expectCompact, `${name}: compact marker`);
   assert.deepStrictEqual(buttonShape(hooks.parseButtonConfig(encoded)), buttonShape(button), `${name}: web round-trip`);
-  assert.deepStrictEqual(buttonShape(firmwareParseButtonConfig(encoded)), buttonShape(button), `${name}: firmware parse`);
 }
 
 function assertButtonMigration(hooks, name, encoded, expected) {
@@ -194,7 +86,6 @@ function assertSubpageRoundTrip(hooks, name, subpage, expectCompact) {
   const encoded = hooks.serializeSubpageConfig(subpage);
   assert.strictEqual(encoded[0] === "~", expectCompact, `${name}: compact marker`);
   assert.deepStrictEqual(subpageShape(hooks.parseSubpageConfig(encoded)), subpageShape(subpage), `${name}: web round-trip`);
-  assert.deepStrictEqual(subpageShape(firmwareParseSubpageConfig(encoded)), subpageShape(subpage), `${name}: firmware parse`);
   return encoded;
 }
 
@@ -246,6 +137,11 @@ function assertNormalizationFixtures(hooks, groups) {
 }
 
 const hooks = loadHooks();
+const portraitHooks = loadHooks("?device=guition-esp32-p4-jc1060p470", { cols: 3, rows: 5 });
+const tenInchHooks = loadHooks("?device=guition-esp32-p4-jc8012p4a1");
+const fourInchHooks = loadHooks("?device=esp32-p4-86");
+const fourPointThreeInchHooks = loadHooks("?device=guition-esp32-p4-jc4880p443");
+const s3Hooks = loadHooks("?device=guition-esp32-s3-4848s040");
 const fixtures = JSON.parse(fs.readFileSync(COMPAT_FIXTURES, "utf8"));
 const cardNormalizationFixtures = JSON.parse(fs.readFileSync(CARD_NORMALIZATION_FIXTURES, "utf8"));
 const imageCardNormalizationFixtures = JSON.parse(fs.readFileSync(IMAGE_CARD_NORMALIZATION_FIXTURES, "utf8"));
@@ -253,11 +149,6 @@ const normalizationFixtureGroups = loadNormalizationFixtureGroups();
 const current = fixtures.current;
 const legacyV1 = fixtures["legacy-v1"];
 assert(hooks, "web config helpers were not exported");
-assert.deepStrictEqual(
-  Array.from(hooks.CARD_CONFIG_FIELDS),
-  current.generatedContract.fields,
-  "generated card contract preserves saved field order"
-);
 assert.strictEqual(
   hooks.cardContractSubpageTypeCode("climate"),
   current.generatedContract.subpageTypeCodes.climate,
@@ -265,13 +156,24 @@ assert.strictEqual(
 );
 assert.strictEqual(hooks.cardContractSubpageTypeFromCode("H"), "climate", "generated contract exposes compact type decode");
 assert.strictEqual(hooks.cardContractLargeNumbersSupported("sensor", "text"), false, "generated contract blocks text sensor large numbers");
-assert.strictEqual(hooks.cardContractLargeNumbersSupported("weather", "tomorrow"), true, "generated contract allows weather forecast large numbers");
+assert.strictEqual(hooks.cardContractLargeNumbersSupported("weather", "tomorrow"), false, "single-day weather uses the standard forecast layout");
 current.generatedContract.requiredCards.forEach((type) => {
   assert(hooks.cardContractCardKeys().includes(type), `generated contract exposes ${type || "switch"} card identity`);
 });
 assertNormalizationFixtures(hooks, normalizationFixtureGroups);
+const legacyHelperSubpage = "input_number.power;Energy;Gauge;Auto;indicator;;subpage;;subpage_kind=sensor";
+const migratedHelperSubpage = buttonShape(hooks.parseButtonConfig(legacyHelperSubpage));
+assertButtonMigration(hooks, "Sensor subpage keeps a legacy helper", legacyHelperSubpage, migratedHelperSubpage);
+const legacyNestedSensor = "~B,1|G,input_number.power,Energy,Gauge,,indicator,,,subpage_kind=sensor";
+const migratedNestedSensor = subpageShape(hooks.parseSubpageConfig(legacyNestedSensor));
+assertSubpageMigration(hooks, "nested Sensor subpage keeps a legacy helper", legacyNestedSensor, {
+  order: ["B", "1"], buttons: [migratedHelperSubpage],
+});
+const savedNestedSensor = hooks.serializeSubpageConfig(migratedNestedSensor);
+assert.strictEqual(hooks.parseSubpageConfig(savedNestedSensor, true).buttons[0].entity, "input_number.power",
+  "nested Sensor subpage keeps the legacy entity field on disk");
 assert.strictEqual(hooks.cardContractCardLabel("media"), "Media", "generated contract exposes card labels");
-assert.strictEqual(hooks.cardContractAllowInSubpage("subpage"), false, "generated contract exposes subpage placement rules");
+assert.strictEqual(hooks.cardContractAllowInSubpage("subpage"), true, "generated contract exposes subpage placement rules");
 const subpageKindOption = Array.from(hooks.cardContractOptions("subpage"))
   .find((option) => option.name === "subpage_kind");
 assert.deepStrictEqual(Array.from(subpageKindOption.values), [
@@ -303,6 +205,26 @@ assert.strictEqual(
   "lawn mower subpage type is accepted by the web config normalizer"
 );
 assert.deepStrictEqual(Array.from(hooks.cardContractDomains("climate")), ["climate"], "generated contract exposes card domains");
+assert.deepStrictEqual(
+  Array.from(hooks.cardContractDomains("slider")),
+  ["light", "fan", "number", "input_number"],
+  "slider contract exposes native and helper number domains"
+);
+assert.strictEqual(
+  hooks.entityMatchesDomains("number.boiler_target", ["number", "input_number"]),
+  true,
+  "manual native number entities pass domain validation"
+);
+assert.strictEqual(
+  hooks.entityMatchesDomains("light.kitchen", ["number", "input_number"]),
+  false,
+  "manual incompatible entities fail numeric domain validation"
+);
+assert.strictEqual(
+  hooks.entityMatchesDomains("number.invalid_select", ["select", "input_select"]),
+  false,
+  "manual number entities fail option select domain validation"
+);
 assert.deepStrictEqual(buttonShape(hooks.cardContractDefaultConfig("climate")), buttonShape({
   entity: "",
   label: "Climate",
@@ -343,6 +265,21 @@ assertButtonTypeSpecBacked("sensor", "sensor card");
 assertButtonTypeSpecBacked("slider", "slider card");
 assertButtonTypeSpecBacked("cover", "cover card");
 assertButtonTypeSpecBacked("light_brightness", "light brightness card");
+for (const [type, expectedRuntimeSpec] of Object.entries(CARD_CONTRACT.runtime.specs)) {
+  if (!hooks.buttonTypeRuntimeSpec(type)) continue;
+  const actualRuntimeSpec = hooks.buttonTypeGeneratedRuntimeSpec(type);
+  assert(actualRuntimeSpec, `${type || "switch"} generated runtime spec is merged into its web registration`);
+  assert.deepStrictEqual(
+    JSON.parse(JSON.stringify(actualRuntimeSpec)),
+    expectedRuntimeSpec,
+    `${type || "switch"} web registration uses the generated runtime spec`
+  );
+}
+assert.deepStrictEqual(
+  Array.from(hooks.buttonTypesMissingRuntimeSpec()),
+  ["media_cover_art"],
+  "only the documented obsolete helper registration lacks a standalone runtime spec"
+);
 assertButtonTypeSpecBacked("light_switch", "light switch card");
 assertButtonTypeSpecBacked("light_temperature", "light temperature card");
 assertButtonTypeSpecBacked("light_control", "full light control card");
@@ -371,15 +308,19 @@ assert.strictEqual(hooks.normalizeDateTimeCardMode("timezone"), "timezone", "dat
 assert.strictEqual(hooks.normalizeDateTimeCardMode("bad"), "", "date/time invalid mode falls back to date mode");
 assert.deepStrictEqual(
   Array.from(hooks.weatherModeOptionValues()),
-  ["", "today", "tomorrow"],
+  ["", "today", "tomorrow", "daily", "wind", "rainfall", "pressure", "humidity", "visibility", "temperature"],
   "weather mode options are spec-backed"
 );
 assert.strictEqual(hooks.normalizeWeatherCardMode("today"), "today", "weather today mode is allowed by spec");
+assert.strictEqual(hooks.normalizeWeatherCardMode("daily"), "daily", "daily forecast mode survives normalization");
+assert.strictEqual(hooks.cardContractLargeNumbersSupported("weather", "daily"), false, "daily forecast keeps its compact day readings");
+assert.strictEqual(buttonShape(hooks.parseButtonConfig("weather.home;Garden;Auto;Auto;;;weather;daily;large_numbers")).precision, "daily");
+assert.strictEqual(buttonShape(hooks.parseButtonConfig("weather.home;Garden;Auto;Auto;;;weather;daily;large_numbers")).options, "");
 assert.strictEqual(hooks.normalizeWeatherCardMode("bad"), "", "weather invalid mode falls back to current conditions");
 assert.strictEqual(
   hooks.cardContractOptionSupportedFor("weather", "large_numbers", { precision: "today" }),
-  true,
-  "weather large-number option supports forecast modes"
+  false,
+  "weather forecast layout has no large-number option"
 );
 assert.strictEqual(
   hooks.cardContractOptionSupportedFor("weather", "large_numbers", { precision: "" }),
@@ -428,11 +369,179 @@ assert.strictEqual(hooks.internalRelayDefaultIcon("push"), "Gesture Tap", "inter
 assert.strictEqual(hooks.internalRelayDefaultOnIcon(), "Lightbulb", "internal relay on icon is spec-backed");
 assert.deepStrictEqual(
   Array.from(hooks.mediaModeOptionValues()),
-  ["control_modal", "play_pause", "previous", "next", "volume", "position", "now_playing", "playlist"],
+  ["control_modal", "speaker_group", "play_pause", "previous", "next", "volume", "position", "now_playing", "cover_art", "playlist"],
   "media mode options are spec-backed"
 );
 assert.strictEqual(hooks.mediaEditorMode("controls"), "play_pause", "legacy media controls mode maps through spec");
+assert.strictEqual(hooks.mediaEditorMode("cover_art"), "cover_art", "cover art media mode maps through spec");
+assert.strictEqual(hooks.mediaEditorMode("speaker_group"), "speaker_group", "speaker group media mode maps through spec");
 assert.strictEqual(hooks.mediaEditorMode("bad"), "play_pause", "invalid media mode falls back through spec");
+assert.strictEqual(hooks.cardRequiresSquareSize({ type: "media", sensor: "cover_art" }), false, "cover art cards can use rectangular sizes");
+assert.strictEqual(hooks.cardSupportsExtraLargeSize({ type: "wifi_qr" }), true, "Wifi Connect cards support 3x3 sizes");
+assert.strictEqual(hooks.cardSupportsExtraLargeSize({ type: "wifi_qr_card" }), true, "Wifi QR cards support 3x3 sizes");
+assert.strictEqual(hooks.cardSupportsWifiPortraitSizes({ type: "wifi_qr" }), false, "non-10-inch Wifi cards reject portrait sizes");
+assert.strictEqual(tenInchHooks.cardSupportsWifiPortraitSizes({ type: "wifi_qr" }), true, "10-inch Wifi cards support portrait sizes");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "wifi_qr" }, 2), 1, "Wifi cards reject non-square tall sizes");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "wifi_qr_card" }, 3), 1, "Wifi QR cards reject non-square wide sizes");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "wifi_qr" }, 4), 4, "Wifi cards keep 2x2 sizes");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "wifi_qr_card" }, 7), 7, "Wifi QR cards keep 3x3 sizes");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "wifi_qr" }, 9), 1, "non-10-inch Wifi cards reject 2x3 sizes");
+assert.strictEqual(tenInchHooks.normalizeCardSizeForConfig({ type: "wifi_qr" }, 9), 9, "10-inch Wifi cards keep 2x3 sizes");
+assert.strictEqual(tenInchHooks.normalizeCardSizeForConfig({ type: "wifi_qr_card" }, 10), 10, "10-inch Wifi QR cards keep 3x4 sizes");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "media", sensor: "cover_art" }, 4), 4, "cover art keeps 2x2 size");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "media", sensor: "cover_art" }, 7), 7, "cover art keeps 3x3 size");
+assert.strictEqual(tenInchHooks.cardSupportsPortraitLargeSize({ type: "media", sensor: "cover_art" }), true, "10-inch cover art supports portrait-large size");
+assert.strictEqual(tenInchHooks.normalizeCardSizeForConfig({ type: "media", sensor: "cover_art" }, 10), 10, "10-inch cover art keeps 3x4 size");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "media", sensor: "cover_art" }, 2), 2, "cover art keeps tall size");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "media", sensor: "cover_art" }, 6), 6, "cover art keeps extra-wide size");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "media", sensor: "cover_art" }, 8), 8, "cover art keeps max-wide size");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "media", sensor: "cover_art" }, 9), 9, "cover art keeps max-tall size");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "media", sensor: "cover_art" }, 11), 11, "landscape 7-inch cover art keeps Massive Wide size");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "image" }, 8), 8, "camera cards keep max-wide size");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "image" }, 9), 9, "camera cards keep max-tall size");
+assert.strictEqual(hooks.cardSupportsLandscapeLargeSize({ type: "image" }), true, "landscape 7-inch camera cards support Massive Wide");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "image" }, 11), 11, "landscape 7-inch image cards keep Massive Wide");
+assert.strictEqual(hooks.cardSupportsPortraitLargeSize({ type: "image" }), false, "landscape 7-inch camera cards hide Massive");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "image" }, 10), 1, "landscape 7-inch image cards reject Massive");
+assert.strictEqual(portraitHooks.cardSupportsPortraitLargeSize({ type: "image" }), true, "portrait 7-inch camera cards support Massive");
+assert.strictEqual(portraitHooks.normalizeCardSizeForConfig({ type: "image" }, 10), 10, "portrait 7-inch image cards keep Massive");
+assert.strictEqual(portraitHooks.cardSupportsLandscapeLargeSize({ type: "image" }), false, "portrait 7-inch camera cards hide Massive Wide");
+assert.strictEqual(portraitHooks.normalizeCardSizeForConfig({ type: "image" }, 11), 1, "portrait 7-inch image cards reject Massive Wide");
+assert.strictEqual(tenInchHooks.cardSupportsLandscapeLargeSize({ type: "image" }), true, "10-inch camera cards support landscape-large size");
+assert.strictEqual(tenInchHooks.normalizeCardSizeForConfig({ type: "image" }, 11), 11, "10-inch image cards keep 4x3 size");
+assert.strictEqual(fourInchHooks.normalizeCardSizeForConfig({ type: "image" }, 11), 1, "4-inch image cards reject 4x3 size");
+assert.strictEqual(tenInchHooks.normalizeCardSizeForConfig({ type: "image" }, 10), 10, "10-inch image cards keep 3x4 size");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "sensor" }, 8), 1, "non-camera cards reject max-wide size");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "sensor" }, 9), 1, "non-camera cards reject max-tall size");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "sensor" }, 10), 1, "ordinary cards reject portrait-large size");
+assert.strictEqual(hooks.normalizeCardSizeForConfig({ type: "sensor" }, 11), 1, "ordinary cards reject landscape-large size");
+assert.strictEqual(
+  Array.from(tenInchHooks.cardSizeMenuOptions({ type: "media", sensor: "cover_art" })).some((option) => option.size === 10 && option.label === "Massive (4x3)"),
+  true,
+  "10-inch cover art size menu exposes Massive (4x3)",
+);
+assert.strictEqual(
+  Array.from(hooks.cardSizeMenuOptions({ type: "image" })).some((option) => option.size === 11 && option.label === "Massive Wide (3x4)"),
+  true,
+  "landscape 7-inch camera size menu exposes Massive Wide (3x4)",
+);
+assert.strictEqual(
+  Array.from(hooks.cardSizeMenuOptions({ type: "image" })).some((option) => option.size === 10),
+  false,
+  "landscape 7-inch camera size menu hides Massive (4x3)",
+);
+assert.strictEqual(
+  Array.from(portraitHooks.cardSizeMenuOptions({ type: "image" })).some((option) => option.size === 10 && option.label === "Massive (4x3)"),
+  true,
+  "portrait 7-inch camera size menu exposes Massive (4x3)",
+);
+assert.strictEqual(
+  Array.from(portraitHooks.cardSizeMenuOptions({ type: "image" })).some((option) => option.size === 11),
+  false,
+  "portrait 7-inch camera size menu hides Massive Wide (3x4)",
+);
+assert.strictEqual(
+  Array.from(fourPointThreeInchHooks.cardSizeMenuOptions({ type: "media", sensor: "cover_art" })).some((option) => option.size === 7),
+  false,
+  "4.3-inch cover art size menu hides Extra Large (3x3)",
+);
+assert.strictEqual(
+  Array.from(hooks.cardSizeMenuOptions({ type: "wifi_qr" })).some((option) => option.size === 7 && option.label === "Extra Large (3x3)"),
+  true,
+  "Wifi Connect card size menu exposes Extra Large (3x3)",
+);
+assert.strictEqual(
+  Array.from(hooks.cardSizeMenuOptions({ type: "wifi_qr_card" })).some((option) => option.size === 7 && option.label === "Extra Large (3x3)"),
+  true,
+  "Wifi QR card size menu exposes Extra Large (3x3)",
+);
+assert.deepStrictEqual(
+  Array.from(hooks.cardSizeMenuOptions({ type: "wifi_qr" }), (option) => option.size),
+  [1, 4, 7],
+  "Wifi Connect card size menu only exposes square sizes",
+);
+assert.deepStrictEqual(
+  Array.from(hooks.cardSizeMenuOptions({ type: "wifi_qr_card" }), (option) => option.size),
+  [1, 4, 7],
+  "Wifi QR card size menu only exposes square sizes",
+);
+assert.deepStrictEqual(
+  Array.from(tenInchHooks.cardSizeMenuOptions({ type: "wifi_qr" }), (option) => [option.size, option.label]),
+  [[1, "Single (1x1)"], [4, "Large (2x2)"], [7, "Extra Large (3x3)"], [9, "Max Tall (2x3)"], [10, "Massive (3x4)"]],
+  "10-inch Wifi card size menu adds 2x3 and 3x4 portrait sizes",
+);
+const transferredSensor = tenInchHooks.cardTransferEntriesFromEnvelopeForTest({
+  cards: [{ type: "sensor", entity: "sensor.office", label: "Office", size: 10 }],
+}, false);
+assert.strictEqual(transferredSensor.entries[0].size, 1, "card transfer downgrades unsupported 3x4 sensor size");
+assert.strictEqual(transferredSensor.warnings.cardResized, true, "card transfer reports normalized card sizes");
+const transferredCoverArt = tenInchHooks.cardTransferEntriesFromEnvelopeForTest({
+  cards: [{ type: "media", sensor: "cover_art", entity: "media_player.office", label: "Cover Art", size: 10 }],
+}, false);
+assert.strictEqual(transferredCoverArt.entries[0].size, 10, "card transfer keeps supported 3x4 cover art size");
+const transferredLandscapeCamera = hooks.cardTransferEntriesFromEnvelopeForTest({
+  cards: [{ type: "image", entity: "camera.office", label: "Office", size: 11 }],
+}, false);
+assert.strictEqual(transferredLandscapeCamera.entries[0].size, 11, "landscape 7-inch card transfer keeps supported Massive Wide camera size");
+const transferredSubpage = tenInchHooks.cardTransferEntriesFromEnvelopeForTest({
+  cards: [{
+    type: "subpage",
+    label: "Sensors",
+    size: 1,
+    subpage: {
+      order: ["1p", "B"],
+      back_label: "Back",
+      buttons: [{ type: "sensor", entity: "sensor.office", label: "Office" }],
+    },
+  }],
+}, false);
+assert.strictEqual(transferredSubpage.warnings.subpageResized, true, "card transfer reports normalized subpage sizes");
+assert.strictEqual(
+  Array.from(tenInchHooks.parseSubpageConfig(transferredSubpage.entries[0].subpageConfig).order).includes("1p"),
+  false,
+  "card transfer downgrades unsupported 3x4 sizes inside subpages",
+);
+const transferredS3Camera = s3Hooks.cardTransferEntriesFromEnvelopeForTest({
+  cards: [{ type: "image", entity: "camera.front_door", label: "Front Door", size: 1 }],
+}, false);
+assert.strictEqual(transferredS3Camera.entries[0].type, "image", "S3 card transfer accepts Camera Cards");
+const transferredS3CameraSubpage = s3Hooks.cardTransferEntriesFromEnvelopeForTest({
+  cards: [{
+    type: "subpage",
+    label: "Cameras",
+    size: 1,
+    subpage: {
+      order: ["1", "B"],
+      back_label: "Back",
+      buttons: [{ type: "image", entity: "camera.front_door", label: "Front Door" }],
+    },
+  }],
+}, false);
+const transferredS3Subpage = s3Hooks.parseSubpageConfig(
+  transferredS3CameraSubpage.entries[0].subpageConfig,
+);
+assert.strictEqual(transferredS3Subpage.buttons[0].type, "image", "S3 subpage transfer accepts Camera Cards");
+const coverArtActionButton = { type: "media", sensor: "cover_art", options: "cover_art_action=play_pause" };
+hooks.setMediaCoverArtDetailsEnabled(coverArtActionButton, true);
+assert.strictEqual(coverArtActionButton.options, "cover_art_details", "cover art removes its retired press action while preserving track details");
+hooks.setMediaCoverArtDetailsEnabled(coverArtActionButton, false);
+assert.strictEqual(coverArtActionButton.options, "", "cover art omits disabled track details");
+hooks.setMediaSpeakerGroupEntity(coverArtActionButton, " sensor.cover_art_speakers ");
+hooks.setMediaVolumeMax(coverArtActionButton, "75");
+assert.strictEqual(
+  coverArtActionButton.options,
+  "speaker_group_entity=sensor.cover_art_speakers,volume_max=75",
+  "cover art stores the advanced settings used by its All Controls modal"
+);
+const speakerGroupButton = { type: "media", sensor: "speaker_group", options: "" };
+hooks.setMediaSpeakerGroupEntity(speakerGroupButton, " media_player.compatible_speakers ");
+hooks.setMediaVolumeMax(speakerGroupButton, "80");
+assert.strictEqual(
+  speakerGroupButton.options,
+  "speaker_group_entity=media_player.compatible_speakers,volume_max=80",
+  "speaker group stores its helper and maximum volume in canonical order"
+);
+assert.strictEqual(hooks.mediaSpeakerGroupEntity(speakerGroupButton), "media_player.compatible_speakers", "speaker group helper is normalized");
 assert.deepStrictEqual(
   Array.from(hooks.mediaNowPlayingControlValues()),
   ["", "progress", "play_pause"],
@@ -613,7 +722,7 @@ assert.strictEqual(
   "plain climate cards omit climate control tabs"
 );
 assert.strictEqual(
-  hooks.normalizeClimateOptions("climate_tabs=temperature%7Cmode%7Cpreset%7Cfan%7Cswing", true),
+  hooks.normalizeClimateOptions("climate_tabs=temperature%7Cmode%7Cpreset%7Cfan%7Cswing%7Chorizontal_swing", true),
   "",
   "default climate control tab order is omitted"
 );
@@ -683,7 +792,7 @@ const switchOptionSpecs = hooks.cardContractOptions("");
 const switchOptionByName = Object.fromEntries(switchOptionSpecs.map((option) => [option.name, option]));
 assert.deepStrictEqual(
   Array.from(switchOptionSpecs, (option) => option.name),
-  ["large_numbers", "confirmation_mode", "on_pattern", "confirm_message", "confirm_yes", "confirm_no"],
+  ["supporting_information", "large_numbers", "confirmation_mode", "on_pattern", "confirm_message", "confirm_yes", "confirm_no"],
   "switch option specs preserve current option order"
 );
 assert.deepStrictEqual(
@@ -709,13 +818,14 @@ const sensorOptionSpecs = hooks.cardContractOptions("sensor");
 const sensorOptionByName = Object.fromEntries(sensorOptionSpecs.map((option) => [option.name, option]));
 assert.deepStrictEqual(
   Array.from(sensorOptionSpecs, (option) => option.name),
-  ["large_numbers", "active_color", "state_labels", "state_input", "state_output", "state_input_2", "state_output_2"],
+  ["supporting_information", "large_numbers", "time_unit", "active_color", "threshold_colors", "color_rules", "state_labels", "state_input", "state_output", "state_input_2", "state_output_2"],
   "sensor option specs preserve current option order"
 );
+assert.strictEqual(sensorOptionByName.threshold_colors.label, "Threshold colours");
 assert.deepStrictEqual(
   Array.from(sensorOptionByName.large_numbers.supportedWhen.precisionNot),
-  ["icon", "text"],
-  "sensor large-number option spec excludes icon and text sensor modes"
+  ["icon", "text", "time"],
+  "sensor large-number option spec excludes icon, text, and time sensor modes"
 );
 assert.strictEqual(
   hooks.cardContractOptionSupportedFor("sensor", "large_numbers", { precision: "" }),
@@ -732,12 +842,38 @@ assert.strictEqual(
   false,
   "sensor large-number option blocks icon mode"
 );
-assert.strictEqual(sensorOptionByName.active_color.hidden, true, "sensor active-colour option spec remains hidden");
-assert.strictEqual(sensorOptionByName.active_color.migration, "drop", "sensor active-colour option spec documents cleanup");
+assert.strictEqual(
+  hooks.cardContractOptionSupportedFor("sensor", "large_numbers", { precision: "time" }),
+  false,
+  "sensor large-number option blocks time mode"
+);
+assert.deepStrictEqual(Array.from(sensorOptionByName.time_unit.values), ["", "seconds", "minutes", "hours", "days"], "time sensor input unit choices are contract-backed");
+assert.strictEqual(sensorOptionByName.time_unit.label, "Incoming Value Unit", "time sensor unit override has a clear user-facing label");
+assert.strictEqual(sensorOptionByName.active_color.label, "Lit When Active", "sensor active-colour option has a user-facing label");
+assert.deepStrictEqual(
+  Array.from(sensorOptionByName.active_color.supportedWhen.precisionNot),
+  ["time"],
+  "sensor active-colour option excludes Time mode"
+);
 assert.strictEqual(
   hooks.cardContractOptionSupportedFor("sensor", "active_color", { precision: "text" }),
+  true,
+  "sensor active-colour option supports Text mode"
+);
+assert.strictEqual(
+  hooks.cardContractOptionSupportedFor("sensor", "active_color", { precision: "icon" }),
+  true,
+  "sensor active-colour option supports Icon mode"
+);
+assert.strictEqual(
+  hooks.cardContractOptionSupportedFor("sensor", "active_color", { precision: "" }),
+  true,
+  "sensor active-colour option supports Numeric mode"
+);
+assert.strictEqual(
+  hooks.cardContractOptionSupportedFor("sensor", "active_color", { precision: "time" }),
   false,
-  "sensor active-colour option cleanup is spec-backed"
+  "sensor active-colour option blocks Time mode"
 );
 assert.deepStrictEqual(Object.assign({}, hooks.cardContractMigrationAlias("weather_forecast")), {
   type: "weather",
@@ -754,8 +890,6 @@ Object.entries(current.generatedContract.migrationAliases).forEach(([alias, expe
     `generated contract exposes ${alias} migration alias`
   );
 });
-assert.strictEqual(hooks.previewHtmlValue({ labelHtml: "" }, "labelHtml", "fallback"), "", "empty preview label suppresses fallback");
-assert.strictEqual(hooks.previewHtmlValue({}, "labelHtml", "fallback"), "fallback", "missing preview label uses fallback");
 assert.strictEqual(hooks.normalizeTemperatureUnit("fahrenheit"), "°F", "fahrenheit unit normalization");
 assert.strictEqual(hooks.normalizeTemperatureUnit("centigrade"), "°C", "centigrade unit normalization");
 assert.strictEqual(hooks.normalizeScreensaverAction("Screen Dimmed"), "dim", "dimmed screensaver action normalization");
@@ -770,22 +904,12 @@ assert.strictEqual(hooks.networkPreviewIconSlug("wifi", 49), "wifi-strength-2", 
 assert.strictEqual(hooks.networkPreviewIconSlug("wifi", 74), "wifi-strength-3", "wifi preview third strength icon");
 assert.strictEqual(hooks.networkPreviewIconSlug("wifi", 100), "wifi-strength-4", "wifi preview fourth strength icon");
 assert.strictEqual(hooks.networkPreviewIconSlug("ethernet", 100), "ethernet", "ethernet preview icon");
-const duplicateWrapGrid = Array.from({ length: 20 }, (_, i) => i + 1);
-duplicateWrapGrid[1] = 0;
-duplicateWrapGrid[2] = 0;
-const duplicateWidePlacement = hooks.findDuplicatePlacementFor(duplicateWrapGrid, 19, 3, 20);
-assert.strictEqual(duplicateWidePlacement.pos, 1, "duplicate placement wraps to earlier slots when a matching space exists");
-assert.strictEqual(duplicateWidePlacement.size, 3, "duplicate placement preserves card size when the wrapped space fits");
-duplicateWrapGrid[2] = 3;
-const duplicateFallbackPlacement = hooks.findDuplicatePlacementFor(duplicateWrapGrid, 19, 3, 20);
-assert.strictEqual(duplicateFallbackPlacement.pos, 1, "duplicate placement still wraps when copied size will not fit");
-assert.strictEqual(duplicateFallbackPlacement.size, 1, "duplicate placement falls back to a normal card when the copied size will not fit");
 const importedPlainOrder = hooks.importedButtonOrderFor("1,2,3", { 1: 2 });
 assert.deepStrictEqual({
   grid: Array.from(importedPlainOrder.grid),
   sizes: Object.assign({}, importedPlainOrder.sizes),
 }, {
-  grid: [1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  grid: [1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   sizes: {},
 }, "same-size imports clear stale button sizing");
 const importedSizedOrder = hooks.importedButtonOrderFor("1d,2,3", {});
@@ -796,12 +920,12 @@ assert.deepStrictEqual(Array.from(importedExtraTallOrder.grid.slice(0, 11)), [1,
 const importedExtraWideOrder = hooks.importedButtonOrderFor("1x,2,3", {});
 assert.strictEqual(importedExtraWideOrder.sizes["1"], 6, "imported extra wide sizing is preserved");
 assert.deepStrictEqual(Array.from(importedExtraWideOrder.grid.slice(0, 5)), [1, -1, -1, 2, 3], "extra wide spans three columns");
-const duplicateExtraWideGrid = Array.from({ length: 20 }, (_, i) => i + 1);
-duplicateExtraWideGrid[1] = 0;
-duplicateExtraWideGrid[2] = 3;
-const duplicateExtraWideFallback = hooks.findDuplicatePlacementFor(duplicateExtraWideGrid, 19, 6, 20);
-assert.strictEqual(duplicateExtraWideFallback.pos, 1, "extra wide duplicate placement falls back to a free single slot");
-assert.strictEqual(duplicateExtraWideFallback.size, 1, "extra wide duplicate placement falls back to normal size when no matching space fits");
+const importedMaxWideOrder = hooks.importedButtonOrderFor("1h", {});
+assert.strictEqual(importedMaxWideOrder.sizes["1"], 8, "imported max-wide sizing is preserved");
+assert.deepStrictEqual(Array.from(importedMaxWideOrder.grid.slice(0, 8)), [1, -1, -1, 0, 0, -1, -1, -1], "max-wide spans three columns and two rows");
+const importedMaxTallOrder = hooks.importedButtonOrderFor("1v", {});
+assert.strictEqual(importedMaxTallOrder.sizes["1"], 9, "imported max-tall sizing is preserved");
+assert.deepStrictEqual(Array.from(importedMaxTallOrder.grid.slice(0, 12)), [1, -1, 0, 0, 0, -1, -1, 0, 0, 0, -1, -1], "max-tall spans two columns and three rows");
 assert.strictEqual(hooks.screensaverTimeoutSupportedFor(10, false, 60, 3600), true, "short timeout allowed before limits load");
 assert.strictEqual(hooks.screensaverTimeoutSupportedFor(10, true, 60, 3600), false, "short timeout blocked after old limits load");
 assert.strictEqual(hooks.screensaverTimeoutSupportedFor(10, true, 10, 3600), true, "short timeout allowed after new limits load");
@@ -850,6 +974,29 @@ assert.deepStrictEqual(buttonShape(legacyV1BackupPlan.buttons[0]), buttonShape({
   type: "weather",
   precision: "tomorrow",
 }), "legacy-v1 backup migrates weather forecast card");
+
+const numericBackupPlan = hooks.planBackupImport({
+  version: 1,
+  device: "guition-esp32-s3-4848s040",
+  button_order: "1,2",
+  buttons: [
+    { entity: "number.boiler_target", label: "Boiler", type: "slider" },
+    { entity: "input_number.test_level", label: "Test", sensor: "input_number.set_value", unit: "2.5", type: "action" },
+  ],
+  subpages: {},
+}, { device: "guition-esp32-s3-4848s040", slots: 20 });
+assert.deepStrictEqual(buttonShape(numericBackupPlan.buttons[0]), buttonShape({
+  entity: "number.boiler_target",
+  label: "Boiler",
+  type: "slider",
+}), "backup import preserves native number sliders");
+assert.deepStrictEqual(buttonShape(numericBackupPlan.buttons[1]), buttonShape({
+  entity: "input_number.test_level",
+  label: "Test",
+  sensor: "input_number.set_value",
+  unit: "2.5",
+  type: "action",
+}), "backup import preserves number helper actions");
 
 assertButtonRoundTrip(hooks, "normal button", {
   entity: "light.kitchen",
@@ -908,6 +1055,56 @@ const confirmBothSwitch = hooks.parseButtonConfig("switch.printer;Printer;Printe
 assert.strictEqual(hooks.switchConfirmationMode(confirmBothSwitch), "both", "switch both confirmation mode");
 assert.strictEqual(hooks.switchConfirmationMessage(confirmBothSwitch), "Toggle this device?", "switch both confirmation default message");
 
+const confirmGarage = {
+  entity: "cover.garage_door",
+  label: "Garage",
+  icon: "Garage",
+  icon_on: "Garage Open",
+  sensor: "",
+  unit: "",
+  type: "garage",
+  precision: "",
+  options: "confirm_off,confirm_message=Are you sure?,confirm_yes=Close It,confirm_no=Leave It",
+};
+assertButtonRoundTrip(hooks, "garage close confirmation", confirmGarage, false);
+const parsedConfirmGarage = hooks.parseButtonConfig(hooks.serializeButtonConfig(confirmGarage));
+assert.strictEqual(hooks.garageConfirmationEnabled(parsedConfirmGarage), true, "garage confirmation enabled");
+assert.strictEqual(hooks.garageConfirmationMessage(parsedConfirmGarage), "Are you sure?", "garage confirmation message");
+assert.strictEqual(hooks.garageConfirmationYesText(parsedConfirmGarage), "Close It", "garage confirmation yes text");
+assert.strictEqual(hooks.garageConfirmationNoText(parsedConfirmGarage), "Leave It", "garage confirmation no text");
+assert.strictEqual(hooks.garageConfirmationMode(parsedConfirmGarage), "off", "garage confirmation defaults to off mode");
+const confirmOnGarage = hooks.parseButtonConfig("cover.garage_door;Garage;Garage;Garage Open;;;garage;;confirm_on");
+assert.strictEqual(hooks.garageConfirmationEnabled(confirmOnGarage), true, "garage on confirmation enabled");
+assert.strictEqual(hooks.garageConfirmationMode(confirmOnGarage), "on", "garage on confirmation mode");
+assert.strictEqual(hooks.garageConfirmationMessage(confirmOnGarage), "Open the garage door?", "garage on confirmation default message");
+assert.strictEqual(hooks.serializeButtonConfig(confirmOnGarage), "cover.garage_door;Garage;Garage;Garage Open;;;garage;;confirm_on", "garage on confirmation round-trip");
+const confirmBothGarage = hooks.parseButtonConfig("cover.garage_door;Garage;Garage;Garage Open;;;garage;;confirm_off,confirm_on");
+assert.strictEqual(hooks.garageConfirmationMode(confirmBothGarage), "both", "garage both confirmation mode");
+assert.strictEqual(hooks.garageConfirmationMessage(confirmBothGarage), "Open or close the garage door?", "garage both confirmation default message");
+const openGarageFromCloseConfirmation = hooks.parseButtonConfig(
+  "cover.garage_door;Open;Garage;Auto;open;;garage;;confirm_off,confirm_message=Close%20the%20garage%20door%3F"
+);
+assert.strictEqual(openGarageFromCloseConfirmation.options, "confirm_on", "open garage command aligns confirmation direction and default message");
+assert.strictEqual(hooks.garageConfirmationMode(openGarageFromCloseConfirmation), "on", "open garage command requires open confirmation");
+assert.strictEqual(hooks.garageConfirmationMessage(openGarageFromCloseConfirmation), "Open the garage door?", "open garage command uses open default message");
+const closeGarageFromOpenConfirmation = hooks.parseButtonConfig(
+  "cover.garage_door;Close;Garage;Auto;close;;garage;;confirm_on,confirm_message=Check%20the%20driveway,confirm_yes=Proceed,confirm_no=Wait"
+);
+assert.strictEqual(
+  closeGarageFromOpenConfirmation.options,
+  "confirm_off,confirm_message=Check the driveway,confirm_yes=Proceed,confirm_no=Wait",
+  "close garage command aligns confirmation direction while preserving custom text"
+);
+assert.strictEqual(hooks.garageConfirmationMode(closeGarageFromOpenConfirmation), "off", "close garage command requires close confirmation");
+const confirmGarageWithLabelDisplay = hooks.parseButtonConfig(
+  "cover.garage_door;Garage;Garage;Garage Open;;;garage;;label_display=status,confirm_off"
+);
+assert.strictEqual(hooks.garageLabelDisplayMode(confirmGarageWithLabelDisplay), "status", "garage confirmation preserves label display");
+assert.strictEqual(hooks.garageConfirmationEnabled(confirmGarageWithLabelDisplay), true, "garage confirmation preserved alongside label display");
+hooks.setGarageConfirmationOptions(confirmGarageWithLabelDisplay, "", "", "", "");
+assert.strictEqual(hooks.garageConfirmationEnabled(confirmGarageWithLabelDisplay), false, "garage confirmation can be cleared");
+assert.strictEqual(hooks.garageLabelDisplayMode(confirmGarageWithLabelDisplay), "status", "clearing garage confirmation preserves label display");
+
 assertButtonRoundTrip(hooks, "delimiter button", {
   entity: "sensor.kitchen_temperature",
   label: "Kitchen; west, 50% | prep: zone",
@@ -962,7 +1159,21 @@ assert.strictEqual(
 );
 
 const parsedActiveSensor = hooks.parseButtonConfig(";;;;binary_sensor.patio_door;;sensor;text;active_color");
-assert.strictEqual(hooks.sensorActiveColorEnabled(parsedActiveSensor), false, "sensor active colour removed");
+assert.strictEqual(hooks.sensorActiveColorEnabled(parsedActiveSensor), true, "sensor active colour enabled");
+
+const autoTimeSensor = hooks.parseButtonConfig("sensor.ups_runtime;UPS Runtime;Clock;Bell;sensor.ups_runtime;hours;sensor;time;large_numbers,time_unit=weeks,state_labels");
+assert.strictEqual(autoTimeSensor.precision, "time", "time sensor mode round-trips");
+assert.strictEqual(autoTimeSensor.unit, "", "time sensor clears the normal unit field");
+assert.strictEqual(autoTimeSensor.icon, "Auto", "time sensor clears icon settings");
+assert.strictEqual(autoTimeSensor.icon_on, "Auto", "time sensor clears on icon settings");
+assert.strictEqual(autoTimeSensor.options, "", "invalid time units normalize to Auto and incompatible options are removed");
+assert.strictEqual(hooks.sensorTimeUnit(autoTimeSensor), "", "Auto time unit is represented by an omitted option");
+hooks.setSensorTimeUnit(autoTimeSensor, "hours");
+assert.strictEqual(autoTimeSensor.options, "time_unit=hours", "manual time unit persists");
+assert.strictEqual(hooks.sensorTimeUnit(autoTimeSensor), "hours", "manual time unit reads back");
+autoTimeSensor.precision = "";
+autoTimeSensor.options = hooks.normalizeSensorOptions(autoTimeSensor.options, autoTimeSensor.precision);
+assert.strictEqual(autoTimeSensor.options, "", "switching away from Time removes the time unit");
 
 const stateLabelSensor = hooks.parseButtonConfig(";;;;sensor.bin_level;;sensor;text;state_labels,state_input=high,state_output=Please%20empty,state_input_2=low,state_output_2=Full");
 assert.strictEqual(hooks.sensorStateLabelsEnabled(stateLabelSensor), true, "sensor text state labels enabled");
@@ -978,7 +1189,7 @@ assert.strictEqual(numericStateLabelSensor.options, "", "sensor state labels are
 
 assertButtonMigration(
   hooks,
-  "text sensor drops hidden active colour option",
+  "text sensor drops large numbers but keeps active colour",
   "sensor.patio_door;Patio Door;Door Closed;Auto;binary_sensor.patio_door;;sensor;text;large_numbers,active_color",
   {
     entity: "sensor.patio_door",
@@ -989,7 +1200,7 @@ assertButtonMigration(
     unit: "",
     type: "sensor",
     precision: "text",
-    options: "",
+    options: "active_color",
   }
 );
 
@@ -1074,6 +1285,7 @@ const screenLockCard = {
   options: "",
 };
 assertButtonRoundTrip(hooks, "screen lock local card", screenLockCard, false);
+assertButtonRoundTrip(hooks, "screen lock screensaver on lock", { ...screenLockCard, options: "screensaver_on_lock" }, false);
 assert.deepStrictEqual(
   buttonShape(hooks.parseButtonConfig(hooks.serializeButtonConfig({
     entity: "switch.should_not_save",
@@ -1478,6 +1690,38 @@ assert.strictEqual(
   true,
   "saved alarm action subtype remains represented in subpages");
 
+for (const [type, entity, sensor, unit, mode, otherOptions] of [
+  ["light_control", "light.office", "", "", "temperature", "light_tabs=power"],
+  ["light_control", "light.office", "", "", "power", ""],
+  ["fan_control", "fan.office", "", "", "power", ""],
+  ["vacuum", "vacuum.office", "status", "", "battery", "battery_entity=sensor.vacuum_battery"],
+  ["lawn_mower", "lawn_mower.yard", "status", "", "off", ""],
+  ["timer", "timer.office", "", "3", "finishes_at", ""],
+  ["weather", "weather.home", "", "", "humidity", ""],
+  ["media", "media_player.office", "position", "", "track_title", ""],
+  ["image", "image.driveway", "", "", "image_age", "image_label"],
+  ["fan_control", "fan.office", "", "", "preset", "fan_tabs=power"],
+  ["timer", "timer.office", "confirm", "3", "off", ""],
+  ["media", "media_player.office", "control_modal", "", "off", "label_display=label,number_display=volume"],
+  ["", "switch.office", "sensor.power", "W", "reading", "confirm_off"],
+  ["action", "script.office", "script.turn_on", "", "reading", "state_entity=sensor.power,state_precision=text"],
+  ["cover", "cover.office", "close", "", "position", ""],
+  ["media", "media_player.office", "speaker_group", "", "group", ""],
+  ["media", "media_player.office", "playlist", "", "source", "playlist_content_id=spotify%3Aplaylist%3Aabc"],
+  ["media", "media_player.office", "playlist", "", "player", "playlist_content_id=track,playlist_player_label=Studio%2C Sonos"],
+  ["media", "media_player.office", "playlist", "", "media_type", "playlist_content_id=track,playlist_content_type=album"],
+  ["image", "camera.office", "", "", "age", "image_label"],
+  ["sensor", "", "sensor.power", "W", "reading", ""],
+]) {
+  const card = {
+    type, entity, sensor, unit, label: "Office", icon: type === "image" ? "Auto" : "Fan", icon_on: "Auto", precision: "",
+    options: ["supporting_information=" + mode, otherOptions].filter(Boolean).join(","),
+  };
+  assertButtonRoundTrip(hooks, type + " supporting information", card, false);
+  assertSubpageRoundTrip(hooks, type + " subpage supporting information",
+    { order: ["B", "1"], buttons: [card] }, true);
+}
+
 assertButtonRoundTrip(hooks, "cover toggle button", {
   entity: "cover.office_blind",
   label: "Office Blind",
@@ -1500,7 +1744,7 @@ assertButtonRoundTrip(hooks, "cover tilt button", {
   precision: "",
 }, false);
 
-assertButtonRoundTrip(hooks, "cover modal custom tabs", {
+assertButtonRoundTrip(hooks, "cover modal custom tabs with supporting information off", {
   entity: "cover.office_blind",
   label: "Office Blind",
   icon: "Blinds",
@@ -1509,7 +1753,7 @@ assertButtonRoundTrip(hooks, "cover modal custom tabs", {
   unit: "",
   type: "cover",
   precision: "",
-  options: "cover_tabs=controls%7Cposition",
+  options: "label_display=off,cover_tabs=controls%7Cposition",
 }, false);
 
 assertButtonMigration(hooks, "cover non-modal clears modal tabs", "cover.office_blind;Office Blind;Blinds;Blinds Open;toggle;;cover;;cover_tabs=controls%7Cposition", {
@@ -1692,7 +1936,7 @@ assertButtonRoundTrip(hooks, "weather today card", {
   precision: "today",
 }, false);
 
-assertButtonRoundTrip(hooks, "weather large temperature numbers option", {
+assertButtonRoundTrip(hooks, "weather single-day forecast layout", {
   entity: "weather.forecast_home",
   label: "Today",
   icon: "Auto",
@@ -1701,13 +1945,13 @@ assertButtonRoundTrip(hooks, "weather large temperature numbers option", {
   unit: "",
   type: "weather",
   precision: "today",
-  options: "large_numbers",
+  options: "",
 }, false);
 
 assert.strictEqual(
   buttonShape(hooks.parseButtonConfig("weather.forecast_home;;;;;;weather;today;large_numbers")).options,
-  "large_numbers",
-  "weather forecast preserves large numbers option");
+  "",
+  "weather forecast clears obsolete large numbers option");
 assert.strictEqual(
   buttonShape(hooks.parseButtonConfig("weather.forecast_home;;;;;;weather;;large_numbers")).options,
   "",
@@ -1848,6 +2092,42 @@ assertButtonRoundTrip(hooks, "media now playing play pause control", {
   precision: "play_pause",
 }, false);
 
+assertButtonRoundTrip(hooks, "media cover art card", {
+  entity: "media_player.office",
+  label: "Cover Art",
+  icon: "Auto",
+  icon_on: "Auto",
+  sensor: "cover_art",
+  unit: "",
+  type: "media",
+  precision: "",
+  options: "cover_art_details",
+}, false);
+
+assertButtonMigration(hooks, "legacy cover art card alias becomes media subtype", "media_player.office;Artwork;Auto;Auto;;;media_cover_art;;cover_art_action=control_modal", {
+  entity: "media_player.office",
+  label: "Artwork",
+  icon: "Auto",
+  icon_on: "Auto",
+  sensor: "cover_art",
+  unit: "",
+  type: "media",
+  precision: "",
+  options: "",
+});
+
+assertButtonMigration(hooks, "legacy media cover art option becomes cover art subtype", "media_player.office;Now Playing;Auto;Auto;now_playing;;media;progress;media_cover_art", {
+  entity: "media_player.office",
+  label: "Now Playing",
+  icon: "Auto",
+  icon_on: "Auto",
+  sensor: "cover_art",
+  unit: "",
+  type: "media",
+  precision: "",
+  options: "",
+});
+
 assertButtonRoundTrip(hooks, "media control modal card", {
   entity: "media_player.living_room",
   label: "Living Room",
@@ -1857,6 +2137,30 @@ assertButtonRoundTrip(hooks, "media control modal card", {
   unit: "",
   type: "media",
   precision: "",
+}, false);
+
+assertButtonRoundTrip(hooks, "media control modal card with speaker helper", {
+  entity: "media_player.living_room",
+  label: "Living Room",
+  icon: "Auto",
+  icon_on: "Auto",
+  sensor: "control_modal",
+  unit: "",
+  type: "media",
+  precision: "",
+  options: "speaker_group_entity=media_player.compatible_speakers,volume_max=80",
+}, false);
+
+assertButtonRoundTrip(hooks, "standalone speaker group card", {
+  entity: "media_player.living_room",
+  label: "Speaker Group",
+  icon: "Auto",
+  icon_on: "Auto",
+  sensor: "speaker_group",
+  unit: "",
+  type: "media",
+  precision: "",
+  options: "speaker_group_entity=media_player.compatible_speakers,volume_max=80",
 }, false);
 
 assertButtonRoundTrip(hooks, "media control modal card label display", {
@@ -2173,6 +2477,56 @@ assert.strictEqual(
   "fan control tabs normalize invalid and duplicate values"
 );
 
+assert.strictEqual(
+  hooks.normalizeFanControlOptions("fan_light_entity=light.bedroom_fan"),
+  "fan_light_entity=light.bedroom_fan",
+  "configured fan light uses the automatic visible-tab default"
+);
+assert.strictEqual(
+  hooks.normalizeFanControlOptions("fan_light_entity=light.bedroom_fan,fan_tabs=power%7Cspeed%7Cpreset%7Coscillation%7Cdirection"),
+  "fan_light_entity=light.bedroom_fan,fan_tabs=power%7Cspeed%7Cpreset%7Coscillation%7Cdirection",
+  "configured fan light preserves an explicitly disabled Light tab"
+);
+assert.strictEqual(
+  hooks.normalizeFanControlOptions("fan_tabs=light%7Cspeed"),
+  "fan_tabs=speed",
+  "fan control drops Light when no separate light entity is configured"
+);
+assert.strictEqual(
+  hooks.normalizeFanControlOptions("fan_tabs=light"),
+  "fan_tabs=power",
+  "fan control keeps Power when removing its only Light tab"
+);
+const fanLightModal = { options: "" };
+hooks.setFanLightEntity(fanLightModal, "light.bedroom_fan");
+assert.strictEqual(fanLightModal.options, "fan_light_entity=light.bedroom_fan", "configuring a fan light enables its tab automatically");
+assert.deepStrictEqual(
+  Array.from(hooks.fanControlTabs(fanLightModal)),
+  ["power", "speed", "preset", "oscillation", "direction", "light"],
+  "configured fan light appears after the default fan tabs"
+);
+hooks.setFanControlTabs(fanLightModal, ["light", "speed", "power"]);
+assert.strictEqual(
+  fanLightModal.options,
+  "fan_light_entity=light.bedroom_fan,fan_tabs=light%7Cspeed%7Cpower",
+  "fan light tab can be reordered with the other fan tabs"
+);
+const lightOnlyFanModal = { options: "fan_light_entity=light.bedroom_fan,fan_tabs=light" };
+hooks.setFanLightEntity(lightOnlyFanModal, "");
+assert.strictEqual(
+  lightOnlyFanModal.options,
+  "fan_tabs=power",
+  "clearing a light-only fan tab preserves the Power fallback"
+);
+hooks.setFanControlTabs(fanLightModal, ["power", "speed", "preset", "oscillation", "direction"]);
+assert.strictEqual(
+  fanLightModal.options,
+  "fan_light_entity=light.bedroom_fan,fan_tabs=power%7Cspeed%7Cpreset%7Coscillation%7Cdirection",
+  "fan light tab can be disabled without clearing its entity"
+);
+hooks.setFanLightEntity(fanLightModal, "");
+assert.strictEqual(fanLightModal.options, "", "clearing the fan light removes its tab setting");
+
 assertButtonRoundTrip(hooks, "fan oscillation card", {
   entity: "fan.bedroom",
   label: "Oscillation",
@@ -2250,6 +2604,17 @@ const imageCardForLimit = {
   precision: "",
   options: "",
 };
+const mediaCoverArtCardForLimit = {
+  entity: "media_player.office",
+  label: "Cover Art",
+  icon: "Auto",
+  icon_on: "Auto",
+  sensor: "cover_art",
+  unit: "",
+  type: "media",
+  precision: "",
+  options: "",
+};
 const switchCardForImageLimit = {
   entity: "switch.kitchen",
   label: "Kitchen",
@@ -2266,29 +2631,33 @@ const imageLimitSnapshot = {
   buttons: [imageCardForLimit, imageCardForLimit, switchCardForImageLimit, imageCardForLimit],
   subpages: {
     4: {
-      grid: [1, 2, 0],
-      buttons: [imageCardForLimit, imageCardForLimit, imageCardForLimit],
+      grid: [1, 2, 3, 4, 0],
+      buttons: [imageCardForLimit, imageCardForLimit, imageCardForLimit, imageCardForLimit],
     },
   },
 };
-assert.strictEqual(hooks.imageCardLimit(), 4, "image card editor limit matches firmware downloader slots");
-assert.strictEqual(hooks.imageCardCountForTest(imageLimitSnapshot), 4, "image card count spans main page and subpages");
+assert.strictEqual(hooks.imageSlotCapacity(), 6, "image card editor capacity matches the built device profile");
+assert.strictEqual(hooks.imageCardCountForTest(imageLimitSnapshot), 6, "image card count spans main page and subpages");
+assert.strictEqual(hooks.imageCardCountForTest({
+  grid: [1, 2],
+  buttons: [imageCardForLimit, mediaCoverArtCardForLimit],
+}), 2, "cover art media cards use image-card firmware slots");
 assert.strictEqual(hooks.imageCardCandidateAllowedForTest(imageLimitSnapshot, {
   isSub: false,
-  slot: 3,
+  slot: 5,
   button: imageCardForLimit,
-}), false, "saving a fifth image card on the main page is blocked");
+}), false, "saving a seventh image card on the main page is blocked");
 assert.strictEqual(hooks.imageCardCandidateAllowedForTest(imageLimitSnapshot, {
   isSub: true,
   homeSlot: 4,
-  slot: 3,
+  slot: 5,
   button: imageCardForLimit,
-}), false, "saving a fifth image card on a subpage is blocked");
+}), false, "saving a seventh image card on a subpage is blocked");
 assert.strictEqual(hooks.imageCardCandidateAllowedForTest(imageLimitSnapshot, {
   isSub: false,
   slot: 2,
   button: switchCardForImageLimit,
-}), true, "replacing an existing image card frees a firmware slot");
+}), true, "saving a non-image card does not consume a firmware image slot");
 assertButtonRoundTrip(hooks, "image card default options", {
   entity: "camera.front_door",
   label: "",
@@ -2347,9 +2716,9 @@ assertButtonRoundTrip(hooks, "image card label and icon options", {
   precision: "",
   options: "image_label,image_icon",
 }, false);
-assertButtonMigration(hooks, "image card clears label without overlay option", "camera.front_door;Front Door;Auto;Auto;;;image;;", {
+assertButtonRoundTrip(hooks, "image card preserves name without overlay option", {
   entity: "camera.front_door",
-  label: "",
+  label: "Front Door",
   icon: "Auto",
   icon_on: "Auto",
   sensor: "",
@@ -2357,7 +2726,7 @@ assertButtonMigration(hooks, "image card clears label without overlay option", "
   type: "image",
   precision: "",
   options: "",
-});
+}, false);
 assert.strictEqual(hooks.buttonTypeVisibleInPickerFor("fan_switch", false), false, "fan subtype hidden from top-level picker");
 assert.strictEqual(hooks.buttonTypeVisibleInPickerFor("fan_control", false), false, "fan modal subtype hidden from top-level picker");
 assert.strictEqual(hooks.buttonTypeVisibleInPickerFor("fan_control", true), false, "fan modal subtype hidden from subpage picker");
@@ -2369,10 +2738,6 @@ assert.strictEqual(
   hooks.buttonTypePickerKeysFor(false, "fan_speed").indexOf("fan_speed") >= 0,
   true,
   "fan type remains selectable");
-assert.strictEqual(hooks.buttonTypeRuntimeSpec("todo"), null, "todo card type is removed from the webserver");
-assert.strictEqual(hooks.buttonTypeVisibleInPickerFor("todo", false), false, "todo picker is removed");
-assert.deepStrictEqual(Array.from(hooks.cardContractDomains("todo")), [], "todo card has no webserver entity contract");
-assert.strictEqual(hooks.cardLargeNumbersEnabled({ type: "todo", options: "large_numbers" }), false, "todo no longer supports webserver large numbers");
 
 const subpageStateOff = buttonShape({
   label: "Windows",
@@ -2748,6 +3113,7 @@ assertButtonMigration(hooks, "legacy vacuum return to base action card", "vacuum
 [
   ["status", ""],
   ["start_stop", ""],
+  ["start_dock", ""],
   ["dock", ""],
   ["pause_resume", ""],
   ["clean_spot", ""],
@@ -2824,6 +3190,72 @@ assertButtonRoundTrip(hooks, "input number action card", {
   icon_on: "Auto",
   sensor: "input_number.set_value",
   unit: "50",
+  type: "action",
+  precision: "",
+}, false);
+
+assertButtonRoundTrip(hooks, "native number action card", {
+  entity: "number.target_level",
+  label: "Target Level",
+  icon: "Flash",
+  icon_on: "Auto",
+  sensor: "number.set_value",
+  unit: "12.5",
+  type: "action",
+  precision: "",
+}, false);
+
+assertButtonMigration(hooks, "native number action corrects helper service", "number.target_level;Target Level;Flash;Auto;input_number.set_value;12.5;action", {
+  entity: "number.target_level",
+  label: "Target Level",
+  icon: "Flash",
+  icon_on: "Auto",
+  sensor: "number.set_value",
+  unit: "12.5",
+  type: "action",
+  precision: "",
+});
+
+assertButtonMigration(hooks, "number helper action corrects native service", "input_number.target_level;Target Level;Flash;Auto;number.set_value;12.5;action", {
+  entity: "input_number.target_level",
+  label: "Target Level",
+  icon: "Flash",
+  icon_on: "Auto",
+  sensor: "input_number.set_value",
+  unit: "12.5",
+  type: "action",
+  precision: "",
+});
+
+assertButtonRoundTrip(hooks, "native number slider", {
+  entity: "number.boiler_target",
+  label: "Boiler",
+  icon: "Auto",
+  icon_on: "Auto",
+  sensor: "",
+  unit: "",
+  type: "slider",
+  precision: "",
+}, false);
+
+assertButtonRoundTrip(hooks, "number helper slider", {
+  entity: "input_number.test_level",
+  label: "Test Level",
+  icon: "Auto",
+  icon_on: "Auto",
+  sensor: "",
+  unit: "",
+  type: "slider",
+  precision: "",
+}, false);
+
+assertButtonRoundTrip(hooks, "invalid option select is not converted to number", {
+  entity: "number.target_level",
+  label: "Invalid Select",
+  icon: "Flash",
+  icon_on: "Auto",
+  sensor: "input_select.select_option",
+  unit: "",
   type: "action",
   precision: "",
 }, false);
@@ -2924,6 +3356,14 @@ assertSubpageRoundTrip(hooks, "normal subpage", {
   buttons: [
     buttonShape({ entity: "light.kitchen", label: "Kitchen", icon: "Auto", icon_on: "Lightbulb" }),
     buttonShape({ type: "calendar" }),
+  ],
+}, true);
+
+assertSubpageRoundTrip(hooks, "numeric controls subpage", {
+  order: ["1", "B", "2"],
+  buttons: [
+    buttonShape({ entity: "number.boiler_target", label: "Boiler", type: "slider" }),
+    buttonShape({ entity: "input_number.test_level", label: "Test", sensor: "input_number.set_value", unit: "2.5", type: "action" }),
   ],
 }, true);
 
@@ -3062,7 +3502,7 @@ assertSubpageRoundTrip(hooks, "alarm action subpage", {
 }, true);
 
 assertSubpageRoundTrip(hooks, "media subpage", {
-  order: ["1", "B", "2", "3", "4", "5", "6", "7"],
+  order: ["1", "B", "2", "3", "4", "5", "6", "7", "8", "9"],
   buttons: [
     buttonShape({ entity: "media_player.living_room", label: "Play/Pause", icon: "Auto", sensor: "play_pause", type: "media" }),
     buttonShape({ entity: "media_player.living_room", label: "Previous", icon: "Auto", sensor: "previous", type: "media" }),
@@ -3070,7 +3510,9 @@ assertSubpageRoundTrip(hooks, "media subpage", {
     buttonShape({ entity: "media_player.kitchen", label: "Kitchen", icon: "Auto", sensor: "volume", type: "media", options: "volume_max=40" }),
     buttonShape({ entity: "media_player.office", label: "Office", icon: "Progress Clock", sensor: "position", type: "media" }),
     buttonShape({ entity: "media_player.office", label: "", icon: "Auto", sensor: "now_playing", type: "media" }),
+    buttonShape({ entity: "media_player.office", label: "Cover Art", icon: "Auto", sensor: "cover_art", type: "media" }),
     buttonShape({ entity: "media_player.office", label: "Morning Mix", icon: "Music", sensor: "playlist", type: "media", options: "playlist_content_id=spotify%3Aplaylist%3A12345" }),
+    buttonShape({ entity: "media_player.living_room", label: "Speaker Group", icon: "Auto", sensor: "speaker_group", type: "media", options: "speaker_group_entity=media_player.compatible_speakers,volume_max=80" }),
   ],
 }, true);
 
@@ -3215,20 +3657,6 @@ const customBackLabelSubpage = {
 const customBackLabelEncoded = assertSubpageRoundTrip(hooks, "custom back label subpage", customBackLabelSubpage, true);
 assert.strictEqual(hooks.parseSubpageConfig(customBackLabelEncoded).backLabel, "Return Home", "custom back label round-trips through subpage config");
 
-assert.strictEqual(hooks.backOrderToken("B", "Back"), "B", "default back label keeps compact B token");
-assert.strictEqual(hooks.backLabelFromOrder(["1", "B", "2"]), "Back", "missing back label defaults to Back");
-assert.strictEqual(JSON.stringify(hooks.parseBackOrderToken("Bw=Return%20Home")), JSON.stringify({
-  token: "Bw",
-  label: "Return Home",
-}), "back order token decodes custom label");
-assert.strictEqual(JSON.stringify(hooks.parseBackOrderToken("Bt=Return%20Home")), JSON.stringify({
-  token: "Bt",
-  label: "Return Home",
-}), "extra tall back order token decodes custom label");
-assert.strictEqual(JSON.stringify(hooks.parseBackOrderToken("Bx=Return%20Home")), JSON.stringify({
-  token: "Bx",
-  label: "Return Home",
-}), "extra wide back order token decodes custom label");
 assertSubpageRoundTrip(hooks, "extra tall and extra wide subpage order", {
   order: ["Bt", "1t", "", "", "", "Bx", "2x"],
   buttons: [
@@ -3487,9 +3915,9 @@ const issue248NineCardChunks = hooks.splitSubpageConfigChunks(issue248NineCardCo
 assert(issue248NineCardChunks, "issue 248 nine-card config should fit in four fixed chunks");
 assert(issue248NineCardChunks.some((chunk) => chunk.length === 255), "issue 248 chunks may split inside card data");
 assert.deepStrictEqual(
-  subpageShape(firmwareParseSubpageConfig(issue248NineCardChunks.join(""))),
+  subpageShape(hooks.parseSubpageConfig(issue248NineCardChunks.join(""))),
   subpageShape(hooks.parseSubpageConfig(issue248NineCardConfig)),
-  "issue 248 fixed chunks reassemble before firmware parse"
+  "issue 248 fixed chunks reassemble before web parse"
 );
 
 const fullJc1060DoorWindowSubpage = {
@@ -3528,9 +3956,9 @@ assert(fullJc1060Encoded.length <= 8 * 255, "full jc1060 subpage should fit eigh
 const fullJc1060Chunks = hooks.splitSubpageConfigChunks(fullJc1060Encoded, 8, 255);
 assert(fullJc1060Chunks, "full jc1060 subpage should split into eight chunks");
 assert.deepStrictEqual(
-  subpageShape(firmwareParseSubpageConfig(fullJc1060Chunks.join(""))),
+  subpageShape(hooks.parseSubpageConfig(fullJc1060Chunks.join(""))),
   subpageShape(fullJc1060DoorWindowSubpage),
-  "full jc1060 chunks reassemble before firmware parse"
+  "full jc1060 chunks reassemble before web parse"
 );
 
 const largeSubpage = {

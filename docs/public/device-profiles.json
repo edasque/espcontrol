@@ -10,6 +10,35 @@
       "resolution": "1024 x 600",
       "orientation": "Landscape",
       "slots": 15,
+      "imageSlots": 6,
+      "imageCardTypes": [
+        "image",
+        "media_cover_art"
+      ],
+      "grid": {
+        "rows": 3,
+        "cols": 5
+      },
+      "chipFamily": "ESP32-P4",
+      "relays": 0,
+      "rotation": true,
+      "ethernetManualInstall": true,
+      "subpages": true
+    },
+    {
+      "slug": "guition-esp32-p4-jc1060p470-v2",
+      "installSlug": "guition-esp32-p4-jc1060p470-v2",
+      "name": "Guition JC1060P470 new panel (V2 label)",
+      "docsPath": "/screens/jc1060p470-v2",
+      "screenSize": "7 inches",
+      "resolution": "1024 x 600",
+      "orientation": "Landscape",
+      "slots": 15,
+      "imageSlots": 6,
+      "imageCardTypes": [
+        "image",
+        "media_cover_art"
+      ],
       "grid": {
         "rows": 3,
         "cols": 5
@@ -29,6 +58,35 @@
       "resolution": "480 x 800",
       "orientation": "Portrait",
       "slots": 6,
+      "imageSlots": 6,
+      "imageCardTypes": [
+        "image",
+        "media_cover_art"
+      ],
+      "grid": {
+        "rows": 3,
+        "cols": 2
+      },
+      "chipFamily": "ESP32-P4",
+      "relays": 0,
+      "rotation": true,
+      "ethernetManualInstall": false,
+      "subpages": true
+    },
+    {
+      "slug": "guition-esp32-p4-jc4880p443-v3",
+      "installSlug": "guition-esp32-p4-jc4880p443-v3",
+      "name": "Guition JC4880P443 V3 (production silicon)",
+      "docsPath": "/screens/jc4880p443-v3",
+      "screenSize": "4.3 inches",
+      "resolution": "480 x 800",
+      "orientation": "Portrait",
+      "slots": 6,
+      "imageSlots": 6,
+      "imageCardTypes": [
+        "image",
+        "media_cover_art"
+      ],
       "grid": {
         "rows": 3,
         "cols": 2
@@ -48,6 +106,11 @@
       "resolution": "1280 x 800",
       "orientation": "Landscape",
       "slots": 20,
+      "imageSlots": 6,
+      "imageCardTypes": [
+        "image",
+        "media_cover_art"
+      ],
       "grid": {
         "rows": 4,
         "cols": 5
@@ -61,12 +124,41 @@
     {
       "slug": "guition-esp32-p4-jc8012p4a1-v2",
       "installSlug": "guition-esp32-p4-jc8012p4a1-v2",
-      "name": "Guition JC8012P4A1 new panel (2624+)",
+      "name": "Guition JC8012P4A1 new panel (2628+)",
       "docsPath": "/screens/jc8012p4a1-v2",
       "screenSize": "10.1 inches",
       "resolution": "1280 x 800",
       "orientation": "Landscape",
       "slots": 20,
+      "imageSlots": 6,
+      "imageCardTypes": [
+        "image",
+        "media_cover_art"
+      ],
+      "grid": {
+        "rows": 4,
+        "cols": 5
+      },
+      "chipFamily": "ESP32-P4",
+      "relays": 0,
+      "rotation": true,
+      "ethernetManualInstall": false,
+      "subpages": true
+    },
+    {
+      "slug": "guition-esp32-p4-jc8012p4a1-v3",
+      "installSlug": "guition-esp32-p4-jc8012p4a1-v3",
+      "name": "Guition JC8012P4A1 V3 (production silicon)",
+      "docsPath": "/screens/jc8012p4a1-v3",
+      "screenSize": "10.1 inches",
+      "resolution": "1280 x 800",
+      "orientation": "Landscape",
+      "slots": 20,
+      "imageSlots": 6,
+      "imageCardTypes": [
+        "image",
+        "media_cover_art"
+      ],
       "grid": {
         "rows": 4,
         "cols": 5
@@ -86,6 +178,11 @@
       "resolution": "720 x 720",
       "orientation": "Square",
       "slots": 9,
+      "imageSlots": 6,
+      "imageCardTypes": [
+        "image",
+        "media_cover_art"
+      ],
       "grid": {
         "rows": 3,
         "cols": 3
@@ -105,6 +202,11 @@
       "resolution": "480 x 480",
       "orientation": "Square",
       "slots": 9,
+      "imageSlots": 2,
+      "imageCardTypes": [
+        "image",
+        "media_cover_art"
+      ],
       "grid": {
         "rows": 3,
         "cols": 3
@@ -116,22 +218,27 @@
       "subpages": true
     },
     {
-      "slug": "crowpanel-5inch",
-      "installSlug": "crowpanel-5inch",
-      "name": "CrowPanel 5 inch",
-      "docsPath": "/screens/crowpanel-5inch",
-      "screenSize": "5 inches",
-      "resolution": "800 x 480",
+      "slug": "guition-esp32-p4-jc1060p470-v3",
+      "installSlug": "guition-esp32-p4-jc1060p470-v3",
+      "name": "Guition JC1060P470 V3 (production silicon)",
+      "docsPath": "/screens/jc1060p470-v3",
+      "screenSize": "7 inches",
+      "resolution": "1024 x 600",
       "orientation": "Landscape",
       "slots": 15,
+      "imageSlots": 6,
+      "imageCardTypes": [
+        "image",
+        "media_cover_art"
+      ],
       "grid": {
         "rows": 3,
         "cols": 5
       },
-      "chipFamily": "ESP32-S3",
+      "chipFamily": "ESP32-P4",
       "relays": 0,
       "rotation": true,
-      "ethernetManualInstall": false,
+      "ethernetManualInstall": true,
       "subpages": true
     }
   ]

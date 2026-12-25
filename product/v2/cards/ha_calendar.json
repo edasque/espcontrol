@@ -1,0 +1,53 @@
+{
+  "label": "Calendar",
+  "allowInSubpage": true,
+  "domains": [
+    "calendar"
+  ],
+  "options": [
+    {
+      "name": "display_mode",
+      "label": "Display Mode",
+      "kind": "choice",
+      "values": [
+        "",
+        "current"
+      ],
+      "defaultValue": ""
+    },
+    {
+      "name": "modal_layout",
+      "label": "Modal Layout",
+      "kind": "choice",
+      "values": [
+        "",
+        "column"
+      ],
+      "defaultValue": ""
+    },
+    {
+      "name": "urgent_minutes",
+      "label": "Minutes before event",
+      "kind": "choice",
+      "values": [
+        "1",
+        "2",
+        "3",
+        "5",
+        "10"
+      ],
+      "defaultValue": "5"
+    }
+  ],
+  "default": {
+    "entity": "",
+    "label": "",
+    "icon": "Auto",
+    "icon_on": "Auto",
+    "sensor": "",
+    "unit": "",
+    "type": "ha_calendar",
+    "precision": "",
+    "options": ""
+  }
+}

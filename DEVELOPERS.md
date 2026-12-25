@@ -1,5 +1,19 @@
 # Developing EspControl
 
+For contribution guidance, see [Contributing](https://espcontrol.app/reference/contributing).
+CI Gate checks the pull request diff, product configuration, and generated
+device files. Run the full check suite locally with `npm run check:ci`.
+To build firmware test images for a branch, run **Firmware Compile** manually
+from the GitHub Actions tab.
+Before pushing, use `npm run prepare:ci` to install locked dependencies,
+regenerate derived files, and run the firmware and editor CI checks.
+
+Run the public site and browser installer checks in [espcontrol-docs](https://github.com/jtenniswood/espcontrol-docs). To validate changes to the legacy Pages redirects here, run `npm run docs:build` and then `python3 scripts/redirect_published_docs.py docs/.vitepress/dist`.
+
+For documentation images, see [how to capture the physical 4-inch S3 screen](screen-captures/README.md).
+
+## Local development guide (fork)
+
 This guide is for contributors working on the firmware or the web configurator —
 running things locally, flashing devices, reading logs, and adding or fixing a
 widget (card type). For end-user install/usage, see `README.md` and the
@@ -12,7 +26,7 @@ widget (card type). For end-user install/usage, see `README.md` and the
 | Path | What lives here |
 |---|---|
 | `common/` | Shared ESPHome YAML: theme, screens, addons, and `config/` (the card contract, entity names) and `assets/` (icons, glyph sets). |
-| `common/config/card_contract.json` | **Source of truth** for card types: labels, allowed entity domains, options, defaults. Generates JS and C++ headers (see §3). |
+| `product/v2/card_contract.json` | **Source of truth** for card types: labels, allowed entity domains, options, defaults. Generates JS and C++ headers (see §3). |
 | `components/espcontrol/*.h` | Header-only C++ for the on-device UI: LVGL grid, card faces, modals, HA bindings. `button_grid.h` is the umbrella include. |
 | `src/webserver/` | The web configurator UI (plain ES5-style JS, bundled with esbuild). `types/<card>.js` = per-card settings panel; `modules/` = shared logic (`config_codec.js`, `api.js`, `button_settings.js`, …). |
 | `devices/<slug>/` | Per-device entry points and config (see §5). |
@@ -50,7 +64,7 @@ python3 scripts/build.py icons      # sync icon assets
 python3 scripts/build.py --check    # exit non-zero if any generated output is stale
 ```
 
-Key idea: **`common/config/card_contract.json` is the source of truth.** Building
+Key idea: **`product/v2/card_contract.json` is the source of truth.** Building
 regenerates, among others:
 
 - `src/webserver/modules/card_contract_generated.js`
@@ -188,7 +202,7 @@ device.
 A card type spans the contract, the web UI, and the firmware. Touch these in
 order:
 
-1. **`common/config/card_contract.json`** — register the type: `label`, allowed
+1. **`product/v2/card_contract.json`** — register the type: `label`, allowed
    `domains`, any `options` (name/kind/values/default), and the `default` config.
    Then run `python3 scripts/build.py` to regenerate the shared JS/C++ contract
    files and commit them.
@@ -237,7 +251,7 @@ page, the live tile, and an optional tap-to-open modal. Use it as a template.
 
 ### 8.1 Register the card in the contract
 
-`common/config/card_contract.json` — add to `cards`:
+`product/v2/card_contract.json` — add to `cards`:
 
 ```json
 "hello": {

@@ -7,25 +7,25 @@
 
 font:
   # Main action/setup icons
-  - file: '${mdi_font_file}'
+  - file: '${icon_font_file}'
     id: font_icon_main
     size: 56
     bpp: 4
     glyphs: !include ../../../common/assets/icon_glyphs.yaml
 
   # Smaller card icons
-  - file: '${mdi_font_file}'
+  - file: '${icon_font_file}'
     id: font_icon_card
     size: 42
     bpp: 4
     glyphs: !include ../../../common/assets/climate_card_icon_glyphs.yaml
 
   # Status, network, and subpage icons
-  - file: '${mdi_font_file}'
+  - file: '${icon_font_file}'
     id: font_icon_status
     size: 21
     bpp: 4
-    glyphs: !include ../../../common/assets/network_status_glyphs.yaml
+    glyphs: !include ../../../common/assets/icon_glyphs.yaml
 
   # Main labels and setup body text
   - file: "gfonts://Roboto"
@@ -100,6 +100,9 @@ font:
     size: 37
     bpp: 4
     glyphs: !include ../../../common/assets/text_glyphs.yaml
+    extras:
+      - file: "gfonts://Heebo"
+        glyphs: !include ../../../common/assets/hebrew_glyphs.yaml
 
   # Normal sensor values
   - file: "gfonts://Roboto@Medium"
@@ -109,12 +112,13 @@ font:
     glyphs:
       - "0123456789.-°/%"
       - ":"
+      - " dhms"
 
   # Large sensor values
-  - file: "gfonts://Roboto@Thin"
+  - file: "gfonts://Roboto@Light"
     id: font_number_value_large
     size: 130
-    bpp: 4
+    bpp: 2
     glyphs:
       - "0123456789.-°/%"
       - ":"

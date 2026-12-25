@@ -1,0 +1,21 @@
+{
+  "label": "Timer",
+  "allowInSubpage": true,
+  "domains": [
+    "timer"
+  ],
+  "options": [
+    {"name": "supporting_information", "label": "Supporting Information", "kind": "choice", "values": ["off", "status", "finishes_at"], "defaultValue": "status", "omitDefault": true}
+  ],
+  "default": {
+    "entity": "",
+    "label": "",
+    "icon": "Auto",
+    "icon_on": "Auto",
+    "sensor": "",
+    "unit": "3",
+    "type": "timer",
+    "precision": "",
+    "options": ""
+  }
+}

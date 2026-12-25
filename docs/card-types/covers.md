@@ -1,5 +1,5 @@
 ---
-title: Cover Cards
+title: "Home Assistant Cover Cards"
 description:
   How to use cover cards on your EspControl panel to control blinds, shutters, and other cover entities from Home Assistant.
 ---
@@ -14,7 +14,7 @@ A cover card lets you control a Home Assistant cover entity — blinds, shutters
 
 1. Select a card and change its type to **Cover**.
 2. Choose the interaction:
-   - **All Controls** opens a full-screen control with tabs for simple controls, position, and tilt.
+   - **All Controls** opens a full-screen control with tabs for simple controls, position, tilt, and position presets.
    - **Slider: Position** lets you drag to a precise cover position.
    - **Slider: Tilt** lets you drag to a precise cover tilt position.
    - **Toggle** opens or closes the cover with a tap.
@@ -36,6 +36,7 @@ A cover card lets you control a Home Assistant cover entity — blinds, shutters
 - The **Simple Controls** tab shows the supported actions: **Up**, **Stop**, and **Down**. For tilt-only covers, these use Home Assistant's tilt commands.
 - The **Position** tab lets you drag the cover position from 0 to 100 percent, and is hidden when the entity does not support position control.
 - The **Tilt** tab appears only when the Home Assistant cover entity supports tilt, and lets you drag the cover tilt from 0 to 100 percent.
+- The **Presets** tab appears when position control is supported and provides one-tap positions at 0, 25, 50, 75, and 100 percent.
 - Position and tilt update when Home Assistant reports `current_position` and `current_tilt_position`.
 
 ### Slider Interaction
@@ -43,7 +44,7 @@ A cover card lets you control a Home Assistant cover entity — blinds, shutters
 - **Drag** the slider to set the selected cover value from 0 to 100.
 - In **Position** mode, releasing the slider sends the new position to Home Assistant via `cover.set_cover_position`.
 - In **Tilt** mode, releasing the slider sends the new tilt value to Home Assistant via `cover.set_cover_tilt_position`.
-- The **fill bar** is always vertical and represents how much the cover is closed — a fully closed cover shows a full bar, and a fully open cover shows an empty bar. This inverted fill matches blinds or shutters blocking a window.
+- The **fill bar** is always vertical and represents how much the cover is closed — a fully closed cover shows a full bar, and a fully open cover shows an empty bar. The solid area extends down from the top, including in the web preview, matching blinds or shutters blocking a window.
 - The fill bar updates in real time as the cover moves, tracking `current_position` in **Position** mode and `current_tilt_position` in **Tilt** mode.
 
 ### Toggle Interaction

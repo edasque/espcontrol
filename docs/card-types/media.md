@@ -1,203 +1,66 @@
 ---
-title: Media Cards
+title: "Control Home Assistant Media Players from Your Touchscreen"
 description:
-  How to use media cards on your EspControl panel to control Home Assistant media player entities.
+  How to use media cards on your EspControl panel to control Home Assistant media players.
 ---
 
-# Media
+# Control Home Assistant Media Players
 
-A Media card controls a Home Assistant `media_player` entity. It can work as a simple playback button, a volume control, a track position control, or a now-playing display.
+A Media card controls a Home Assistant `media_player`. Choose a small one-job card, or use **All Controls** for the main playback screen.
+
+Add your Sonos, Spotify, Apple TV, Plex, Music Assistant, or other player integration in Home Assistant first. EspControl uses the entities and capabilities that integration exposes; it does not connect a speaker or streaming account for you.
 
 ![Wide media card showing now-playing title and artist](/images/card-media.png)
 
-## Setting Up a Media Card
+## Set Up a Media Card
 
-1. Select a card and change its type to **Media**.
-2. Choose the media **Type**:
-   - **All Controls**
-   - **Play/Pause Button**
-   - **Previous Button**
-   - **Next Button**
-   - **Volume Button**
-   - **Track Position**
-   - **Now Playing**
-   - **Media Content**
-3. Enter the media player entity, for example `media_player.living_room`.
-4. Set a label or icon if the selected type shows those fields.
+1. Select a card and change its type to **Media**. New Media cards start as **Cover Art**.
+2. Choose a **Type** and enter the player entity, such as `media_player.living_room`.
+3. For **Cover Art** and **All Controls**, enter a **Name** below Entity. This appears in the clock bar while the media popup is open. All Controls also uses it on the card when Label is selected. Other types offer a label or icon where supported.
 
-## Playback Buttons
+| Type | Best for |
+|---|---|
+| **All Controls** | Playback, volume, progress, and any supported power or speaker controls in one popup. |
+| **Cover Art** | Showing current artwork; tapping it opens All Controls. |
+| **Track, Album or Playlist** | Playing a saved playlist, source, URL, or other media content. |
+| **Speaker Group** | Opening the speaker-group screen directly. |
+| **Play/Pause**, **Previous**, **Next** | A simple playback shortcut. |
+| **Volume** | Opening a volume control. **Maximum Volume** can cap the level. |
+| **Track Position** | Seeing and, where supported, seeking through the current item. |
+| **Now Playing** | Showing title and artist, with optional progress or play/pause. |
 
-**Play/Pause Button**, **Previous Button**, and **Next Button** send the matching Home Assistant media player action when tapped.
+## What to Expect
 
-For Play/Pause, you can choose whether the card shows its fixed label or the live state, such as **Playing** or **Paused**.
+- Playback buttons send the matching Home Assistant media action.
+- Titles and artists display fullwidth Latin characters as ordinary letters (for example, `ＯＳＡＫＡ` becomes `OSAKA`) and omit emoji. This also applies to the Cover Art screensaver. Supported accented, Greek, and Cyrillic text is preserved; other scripts still depend on the panel's font coverage. The original Home Assistant metadata is unchanged.
+- Shuffle and Repeat appear in **All Controls** only when the player advertises support for them. A supported control stays disabled until Home Assistant reports its current state, then continues to follow changes made elsewhere.
+- Repeat cycles through **Off**, **All**, and **One**. Its icon changes to Repeat Once in **One** mode, while active Shuffle and Repeat modes use the accent colour.
+- Volume and track position follow changes made elsewhere in Home Assistant. Some players show progress but do not support seeking; some only support volume up and down rather than an exact level.
+- All Controls hides tabs that the selected player does not support. Its speaker tab appears only when compatible speakers are available.
+- For **Track, Album or Playlist**, choose the speaker, then provide the content ID or URI. You can also set the player source or input when the integration uses one.
 
-## Volume Button
+To change how much the volume +/− buttons adjust per tap, use **System > Preferences > Media > Volume Increment**. [Media preferences](/settings/system#media)
 
-The Volume Button shows the current volume percentage. Tapping it opens a volume control popup on the panel, where you can adjust the volume without leaving the current page.
+## Modal Settings
 
-Set **Maximum Volume** to cap the panel control below 100%. The popup dial rescales to that maximum, so a 40% cap makes 40% the end of the arc.
+For **All Controls** and **Cover Art**, open **Modal Settings** to reorder the popup tabs by dragging or using the up/down arrows, and switch off tabs you do not want. The popup opens the first available tab in your order. Unsupported tabs stay hidden; if none of your selected tabs is available, Controls remains available as a fallback.
 
-The card watches the media player's `volume_level` attribute, so it also updates when volume changes elsewhere.
+### Separate Power Device
 
-## Track Position
+Inside **Modal Settings**, open **Optional Power** and enter a **Power Entity** to control another device from the Power tab. For example, use `media_player.living_room_sonos` as the main entity for playback and volume, and `media_player.living_room_tv` as the Power Entity for the TV. You can also select a `switch`, `input_boolean`, `light`, or `fan` entity.
 
-Track Position shows playback progress and elapsed time.
+The Power tab follows that device's on/off state and stays disabled while its state is unknown or unavailable. Power stays off and unavailable until a Power Entity is entered. Adding an entity enables the tab automatically; you can still switch it off in the tab list. Clear Power Entity to disable the Power tab again. To control the main player's power, enter its entity here. Both **All Controls** and **Cover Art** use these settings.
 
-- Drag the progress bar to seek within the current track.
-- The card uses Home Assistant's `media_duration`, `media_position`, and `media_position_updated_at` attributes when they are available.
-- You can show a fixed label or the live playback state.
+If the main player becomes unavailable, you can still open the popup to use the enabled Power tab while the separate power device has a known, available state. The other tabs return when the player becomes available again.
 
-Seeking depends on the media player integration. Some players expose progress but do not support seeking.
+## Cover Art
 
-## Now Playing
+Cover Art is available in square **1×1**, **2×2**, and **3×3** card sizes. It uses one of the panel's shared image slots. ESP32-P4 screens have six slots shared between Camera and Cover Art cards across all pages. If the card shows **Too many**, remove one of those image cards.
 
-Now Playing shows the media title and artist from Home Assistant. For TV or Line-in sources that do not provide artist data, the artist line shows **Source** instead of reusing the previous track's artist.
+## Speaker Groups
 
-You can choose optional controls:
-
-- **None** shows only the current title and artist.
-- **Track Position** adds a progress background and lets you seek.
-- **Play/Pause** makes the card tappable so it toggles playback.
-
-Now Playing works best on wider or larger cards because it has more room for track text.
-
-## All Controls
-
-All Controls opens playback controls and volume in a popup. The parent card uses the play/pause icon, and can show either its fixed label or the current media player state. Its top-left area can show either the icon or the current volume number.
-
-## Media Content
-
-Media Content is a shortcut for anything Home Assistant can play with the `media_player.play_media` action. It is not tied to Spotify, Music Assistant, Plex, Jellyfin, Sonos, or any other specific music system.
-
-Use it for playlists, radio stations, albums, saved favorites, channels, podcasts, or other playable media items.
-
-Enter:
-
-- **Speaker Entity** - the Home Assistant `media_player` that should play the media, for example `media_player.living_room`.
-- **Source** - choose the source preset, such as **Spotify**, **Apple Music**, **YouTube Music**, **Plex**, **Jellyfin**, **Home Assistant Media Source**, or **Custom / full URI**.
-- **Media Type** - choose the type Home Assistant expects, such as `playlist`, `music`, `album`, `track`, or `channel`. Use **Custom** if your integration needs a different value.
-- **ID** - enter only the playlist, station, album, track, or favorite ID when using a source preset. Use **Custom / full URI** if your integration needs the full media content ID exactly as Home Assistant shows it.
-- **Label** - the name shown on the button, for example `Morning Playlist`.
-- **Icon** - the icon shown on the button.
-
-EspControl sends the media content type as `playlist` automatically. The important part is that the media content ID works in Home Assistant first.
-
-When Home Assistant reports the currently playing `media_content_id`, the Playlist Button highlights only while that configured playlist or media item is playing. Some integrations do not report this value reliably; in that case EspControl can start the playlist, but it may not be able to confirm that the specific playlist is active.
-
-### Find the Media Content ID
-
-The easiest way is to test the media item in Home Assistant first, then copy the working values into EspControl.
-
-1. In Home Assistant, open **Media** from the sidebar.
-2. Browse to the playlist, station, album, or favorite you want to play.
-3. Play it once from Home Assistant to confirm the speaker and media source work.
-4. Open **Developer Tools**.
-5. Open the **Actions** tab.
-6. Choose the action **Media player: Play media**.
-7. Select the same speaker entity you want EspControl to use.
-8. Enter the media content ID you want to test and use `playlist` as the media content type.
-9. Press **Perform action**.
-10. If the speaker starts the right media, copy those same values into EspControl.
-
-The YAML view in Home Assistant will look similar to this:
-
-```yaml
-action: media_player.play_media
-target:
-  entity_id: media_player.living_room
-data:
-  media_content_id: "spotify:playlist:1LG2Lnt9EDQS1DqoE8E2uO"
-  media_content_type: "playlist"
-```
-
-In EspControl, that becomes:
-
-| Home Assistant value | EspControl field |
-| --- | --- |
-| `entity_id: media_player.living_room` | **Speaker Entity** |
-| `media_content_id: "spotify:playlist:1LG2Lnt9EDQS1DqoE8E2uO"` | **Source:** Spotify, **Media Type:** Playlist, **ID:** `1LG2Lnt9EDQS1DqoE8E2uO` |
-| `media_content_type: "playlist"` | **Media Type:** Playlist |
-
-If the value does not match one of the source presets, choose **Custom / full URI** and paste the full `media_content_id` into **ID**.
-
-### If You Do Not Know the ID Format
-
-Different Home Assistant integrations use different ID formats. There is no single format that works for every music system.
-
-Common examples look like this:
-
-| System or source | Source | ID | Media Type |
-| --- | --- | --- | --- |
-| Spotify playlist | Spotify | `1LG2Lnt9EDQS1DqoE8E2uO` | `playlist` |
-| Spotify track | Spotify | `0KIhLAkHfL9fvgn0yy1qsU` | `music` or `track` |
-| Home Assistant media source | Home Assistant Media Source | `media_source/local/Morning.mp3` | `music` |
-| Integration favorite | Custom / full URI | `favorite_id_or_uri` | often `music`, `playlist`, or `favorite` |
-
-These examples are starting points only. The value that matters is the one your Home Assistant integration accepts when you test `media_player.play_media`.
-
-### Using a Shared Playlist URL
-
-Many music services give you a web sharing URL. EspControl usually needs the media ID or URI, not the full website URL.
-
-For example, this Spotify playlist URL:
-
-```text
-https://open.spotify.com/playlist/1LG2Lnt9EDQS1DqoE8E2uO?si=1Jho2boIRDGE4PQ9Q0COXA
-```
-
-contains this playlist ID:
-
-```text
-1LG2Lnt9EDQS1DqoE8E2uO
-```
-
-For Spotify, the Home Assistant media content ID is commonly:
-
-```text
-spotify:playlist:1LG2Lnt9EDQS1DqoE8E2uO
-```
-
-In EspControl, choose **Spotify**, choose **Playlist**, and paste only this ID into **ID**:
-
-```text
-1LG2Lnt9EDQS1DqoE8E2uO
-```
-
-The same idea applies to other services: copy the playlist, album, station, or favorite ID from the shared URL, then turn it into the URI format your Home Assistant integration expects.
-
-Examples:
-
-| Shared link or ID | Source | Media Type | ID |
-| --- | --- | --- | --- |
-| `https://open.spotify.com/playlist/1LG2Lnt9EDQS1DqoE8E2uO?si=...` | Spotify | Playlist | `1LG2Lnt9EDQS1DqoE8E2uO` |
-| `https://open.spotify.com/track/0KIhLAkHfL9fvgn0yy1qsU?si=...` | Spotify | Track | `0KIhLAkHfL9fvgn0yy1qsU` |
-
-Always test the result in Home Assistant first:
-
-```yaml
-action: media_player.play_media
-target:
-  entity_id: media_player.living_room
-data:
-  media_content_id: "spotify:playlist:1LG2Lnt9EDQS1DqoE8E2uO"
-  media_content_type: "playlist"
-```
-
-If the Home Assistant test starts the right playlist, use the same `media_content_id` in EspControl.
-
-### Troubleshooting
-
-If tapping the Media Content button does not start playback:
-
-- Make sure the button has an **ID**. EspControl requires this before saving.
-- Test the same values with `media_player.play_media` in Home Assistant.
-- Check that the selected **Speaker Entity** can play that source from Home Assistant.
-- Try a different **Media Type**. Some integrations use `playlist`, while others use `music`, `album`, `track`, `channel`, or a custom value.
-- If your integration gives you a full sharing URL, convert it to the ID or URI format that Home Assistant expects.
-- If the preset source builds the wrong value for your integration, choose **Custom / full URI** and paste the exact `media_content_id` that works in Home Assistant.
-- If the button starts the playlist but does not stay highlighted, check whether the media player entity reports a matching `media_content_id` while playing.
-- If the speaker needs repeat or shuffle, create a Home Assistant script that sets those options and starts playback, then trigger that script from an EspControl Action card.
+Use **Speaker Group** to open the speaker controls directly, or access them from **All Controls**. Follow the [Speaker Groups setup guide](/features/speaker-groups) for the Home Assistant discovery sensor templates, Music Assistant options, card setup, group volume, and troubleshooting.
 
 ::: info Requires Home Assistant actions
-Media cards send Home Assistant actions from the panel. If tapping a card does nothing, check [Enable Actions](/getting-started/home-assistant-actions).
+Media cards send Home Assistant actions. If a control does not respond, check [Enable Actions](/getting-started/home-assistant-actions).
 :::

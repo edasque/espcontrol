@@ -14,21 +14,9 @@
 #   loading → main_page    (skips setup screens)
 # =============================================================================
 
-esphome:
-  on_boot:
-    priority: 600
-    then:
-      - lambda: |-
-          std::string mac = get_mac_address();
-          std::string compact;
-          for (char c : mac) {
-            if (c != ':' && c != '-') compact.push_back(c);
-          }
-          std::string suffix = compact.length() > 6 ? compact.substr(compact.length() - 6) : compact;
-          if (suffix.empty()) suffix = "SETUP";
-          wifi::WiFiAP ap;
-          ap.set_ssid("ESP_" + suffix);
-          wifi::global_wifi_component->set_ap(ap);
+# Include wireless provisioning in development and adopted device packages,
+# as well as release build entry points. An AP alone has no setup DNS/form.
+captive_portal:
 
 wifi:
   power_save_mode: none
@@ -39,39 +27,51 @@ wifi:
   on_connect:
     - script.execute: network_status_refresh
     - script.execute: ntp_servers_apply_after_network
+    - lambda: 'id(espcontrol_app).home_assistant_endpoint().request_discovery();'
     - script.stop: wifi_reconnect_flow
-    - script.stop: setup_screen_dim
+    - globals.set:
+        id: connectivity_setup_display_active
+        value: 'false'
+    - script.execute: display_mode_reconcile
+    - script.execute: setup_screen_dim_cancel
     - lambda: |-
         ESP_LOGI("connectivity", "WiFi connected (%lu ms)", millis());
         lv_label_set_text(id(loading_status_label), espcontrol_i18n("Connected"));
     - delay: 200ms
     - if:
         condition:
-          lambda: 'return ha_api_state_connected();'
+          wifi.connected:
         then:
-          - script.execute: navigate_after_api
-        else:
           - if:
               condition:
-                lambda: 'return id(button_order).state.empty();'
+                lambda: 'return ha_api_state_connected();'
               then:
-                - script.execute: clock_bar_hide
-                - lvgl.page.show: ha_setup_page
-                - script.execute: setup_screen_dim
+                - script.execute: navigate_after_api
               else:
-                - script.execute: ha_reconnect_flow
+                - if:
+                    condition:
+                      lambda: 'return id(button_order).state.empty();'
+                    then:
+                      - script.execute: clock_bar_hide
+                      - lvgl.page.show: ha_setup_page
+                      - script.execute: setup_screen_dim
+                    else:
+                      - script.execute: navigate_after_api
   on_disconnect:
     - script.execute: network_status_refresh
+    - lambda: |-
+        id(cover_art_home_assistant_client_address).clear();
+        id(cover_art_resolve_home_assistant_base_url).execute();
     - if:
         condition:
-          lambda: 'return !id(boot_grace_period);'
+          lambda: |-
+            // A factory device has no saved network to reconnect to. Keep its
+            // AP instructions on screen indefinitely instead of entering the
+            // reconnect flow.
+            return !id(boot_grace_period) && !id(connectivity_setup_display_active) &&
+                   wifi::global_wifi_component->has_sta();
         then:
           - script.execute: wifi_reconnect_flow
-
-api:
-  on_client_connected:
-    - script.stop: ha_reconnect_flow
-    - script.execute: ha_restore_after_api
 
 script:
   - id: ha_restore_after_api
@@ -79,7 +79,7 @@ script:
     then:
       - if:
           condition:
-            lambda: 'return ha_api_connected();'
+            lambda: 'return ha_api_connected() && !id(ha_connection_warning_active);'
           then:
             - if:
                 condition:
@@ -89,106 +89,62 @@ script:
                       condition:
                         lambda: 'return id(button_order).state.empty();'
                       then:
-                        - script.stop: setup_screen_dim
+                        - script.execute: setup_screen_dim_cancel
                         - script.execute: clock_bar_hide
                         - lvgl.page.show: ha_actions_page
                       else:
                         - script.execute: navigate_after_api
-                else:
-                  - script.execute: navigate_after_api
-
-  - id: wifi_show_reconnecting
-    mode: restart
-    then:
-      - script.execute: clock_bar_hide
-      - lambda: |-
-          lv_label_set_text(id(wifi_setup_title), espcontrol_i18n("WiFi Disconnected"));
-          lv_label_set_text(
-              id(wifi_setup_instructions),
-              espcontrol_i18n("Trying to reconnect\nto your saved network"));
-      - lvgl.page.show: wifi_setup_page
-      - script.execute: setup_screen_dim
 
   - id: wifi_show_hotspot_setup
     mode: restart
     then:
       - lvgl.resume:
       - globals.set:
-          id: display_asleep
-          value: 'false'
-      - globals.set:
-          id: screen_schedule_asleep
-          value: 'false'
-      - globals.set:
-          id: screensaver_display_off_active
-          value: 'false'
-      - globals.set:
-          id: screensaver_dimmed_active
-          value: 'false'
-      - globals.set:
-          id: backlight_manual_off
-          value: 'false'
+          id: connectivity_setup_display_active
+          value: 'true'
+      - lambda: |-
+          id(espcontrol_app).display().clear(
+              espcontrol::DisplayRequestSource::MANUAL_SLEEP);
+      - script.execute: display_mode_reconcile
+      - script.wait: display_mode_apply_transition
       - script.execute: clock_bar_hide
       - lambda: |-
-          std::string msg = std::string(espcontrol_i18n("Connect to WiFi")) +
-                            "\n${friendly_name}\n" +
-                            espcontrol_i18n("Open 192.168.4.1");
-          lv_label_set_text(id(wifi_setup_title), espcontrol_i18n("WiFi Setup"));
-          lv_label_set_text(id(wifi_setup_instructions), msg.c_str());
+          std::string hotspot_ssid = wifi::global_wifi_component->get_ap().get_ssid().str();
+          if (hotspot_ssid.empty()) hotspot_ssid = "${friendly_name}";
+          std::string msg = std::string(espcontrol_i18n_key("connect_to_the_wifi_hotspot")) +
+                            " '" + hotspot_ssid + "' " +
+                            espcontrol_i18n_key("to_configure_your_network") +
+                            "\n" + espcontrol_i18n_key("then_visit_192_168_4_1_in_your_browser");
+          lv_label_set_text(id(wifi_setup_title), espcontrol_i18n("Configure your WiFi"));
+          lv_label_set_display_text(id(wifi_setup_instructions), msg.c_str());
       - lvgl.page.show: wifi_setup_page
+      - script.execute:
+          id: backlight_note_internal_brightness
+          brightness: 0.9
       - light.turn_on:
           id: display_backlight
           brightness: 90%
           transition_length: 500ms
       - script.execute: setup_screen_dim
 
-  - id: wifi_reconnect_flow
-    mode: restart
-    then:
-      - delay: 60s
-      - if:
-          condition:
-            not:
-              wifi.connected:
-          then:
-            - script.execute: wifi_show_reconnecting
-            - delay: 30s
-            - if:
-                condition:
-                  not:
-                    wifi.connected:
-                then:
-                  - script.execute: wifi_show_hotspot_setup
-
-  - id: ha_reconnect_flow
-    mode: restart
-    then:
-      - delay: 5s
-      - if:
-          condition:
-            and:
-              - wifi.connected:
-              - lambda: 'return !ha_api_state_connected();'
-          then:
-            - script.execute: clock_bar_hide
-            - lambda: |-
-                lv_label_set_text(id(ha_setup_title), espcontrol_i18n("Trying to connect to Home Assistant"));
-                lv_label_set_text(id(ha_setup_instructions), espcontrol_i18n("If this persists, check your server for issues"));
-                lv_label_set_text(id(ha_setup_path), "");
-            - lvgl.page.show: ha_setup_page
-            - script.execute: setup_screen_dim
-
   - id: navigate_after_api
     mode: restart
     then:
-      - script.stop: setup_screen_dim
+      - script.execute: setup_screen_dim_cancel
+      - wait_until:
+          condition:
+            lambda: 'return !espcontrol::pooled_application_selected() || espcontrol_navigation_ready();'
       - if:
           condition:
-            lambda: 'return !id(button_order).state.empty();'
+            lambda: 'return espcontrol::application_grid_configured(!id(button_order).state.empty());'
           then:
+            - wait_until:
+                condition:
+                  lambda: |-
+                    return id(espcontrol_app).display().target_mode_is(
+                        espcontrol::DisplayMode::ACTIVE);
             - lvgl.page.show: main_page
-            - script.execute: clock_bar_apply
-            - script.execute: screensaver_idle_check
+            - script.execute: display_active_finalize
           else:
             - lambda: |-
                 auto ips = wifi::global_wifi_component->get_ip_addresses();
@@ -201,3 +157,18 @@ script:
             - script.execute: clock_bar_hide
             - lvgl.page.show: button_setup_page
             - script.execute: setup_screen_dim
+
+# Follow the actual portal lifecycle even if repeated station failures restart
+# the reconnect timer, or a custom AP timeout differs from the default.
+interval:
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return captive_portal::global_captive_portal->is_active() &&
+                     wifi::global_wifi_component->has_sta() &&
+                     !id(connectivity_setup_display_active);
+          then:
+            - script.stop: wifi_reconnect_flow
+            - script.execute: wifi_show_hotspot_setup

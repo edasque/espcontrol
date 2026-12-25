@@ -1,0 +1,14 @@
+{
+  "options": [
+    {"name": "supporting_information", "label": "Supporting Information", "kind": "choice", "values": ["off", "reading"], "defaultValue": "off", "omitDefault": true}
+  ],
+  "label": "Local Sensor",
+  "allowInSubpage": true,
+  "pickerKey": "sensor",
+  "hidden": true,
+  "domains": ["sensor", "text_sensor"],
+  "default": {
+    "entity": "", "label": "", "icon": "Auto", "icon_on": "Auto",
+    "sensor": "local", "unit": "", "type": "sensor", "precision": "", "options": ""
+  }
+}

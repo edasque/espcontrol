@@ -6,11 +6,15 @@ description:
 
 # Subpage
 
-![Subpage screen showing Back button and cover position buttons](/images/screen-subpage.png)
+![Devices subpage on the 4848S040 showing Back, blind, temperature, and media cards](/images/4848s040-subpage.jpg)
 
 A Subpage card works like a folder. Tapping it on the panel opens a new page with its own set of cards. This is useful for grouping related controls together, such as all the lights in one room, without filling up the home screen.
 
-A subpage has one fewer usable slot than the home screen because it includes a **Back** card. Subpage cards on the home screen can show a small chevron marker so you can spot them easily. You can turn this marker on or off with **Screen: Subpage Chevron** in the Clock Bar settings.
+Pages and control popups open as soon as your finger touches their card. Back and popup Close buttons also respond on touch-down. Hold or lift your finger without activating anything on the destination screen.
+
+Opening any named subpage shows its label on the left of the clock bar, both on the panel and in the web editor preview, replacing the usual item there. Returning home restores that item.
+
+A subpage has one fewer usable slot than the home screen because it includes a **Back** card. Subpage cards on the home screen can show a small chevron marker so you can spot them easily. You can turn this marker on or off with **Screen: Subpage Chevron** in **Screen > Appearance > Clock Bar**.
 
 ## Setting Up a Subpage
 
@@ -21,74 +25,49 @@ A subpage has one fewer usable slot than the home screen because it includes a *
 5. The preview switches to the subpage. Add and arrange cards here the same way you would on the home screen.
 6. Click the **Back** card to return to the home screen.
 
+To customise the **Back** card, select it in the web preview and click **Edit**. You can change its label and choose a preset or custom background under **Custom Colours**. Use the reset button beside **Custom Colours** to restore the theme default. Each subpage can have its own Back card colour.
+
 You can also right-click an empty space on the home screen and choose **Create Subpage**.
 
 Subpages can contain Switch, Lights, Action, Local Action, Option Select, Webhook, Trigger, Sensor, Local Sensor, Doors & Windows, Presence, Slider, Fans, Vacuum, Lawn Mower, Cover, Garage Door, Lock, Alarm, Date & Time, Clock, World Clock, Weather, Camera, Media, Climate, Internal Switches, and Screen Lock cards. Subpages cannot contain another Subpage card.
 
-## Open or Activate a Target From Home Assistant
+## Automate Panel Navigation and Controls
 
-You can ask Home Assistant to wake the panel and open or activate something on the home screen. This is useful in automations, scripts, dashboards, or voice routines where you want the panel to jump to a relevant page or open a card's normal control popup.
+Home Assistant actions let an automation put the panel on the page or controls
+that matter at that moment—for example, show a room's light controls when someone
+arrives, or return the panel to its home screen after a task. Find them in
+**Developer Tools > Actions** after the panel firmware registers them. Replace
+`hall_panel` below with your ESPHome device name.
 
-This Home-Assistant-to-panel action is disabled on the ESP32-S3 4-inch panel because it can stop Home Assistant completing the panel startup registration on that lower-memory model. Tapping Subpage cards on the panel still works normally.
+| Action | Why use it | Data |
+| --- | --- | --- |
+| `navigate` | Simulate tapping a home-screen card, or return home. Useful for jumping to a card from a routine or dashboard button. Available on P4 and S3. | `target`: card label, `slot:3`, or `home` |
+| `open_modal` | Show an entity's existing control popup without toggling it or running a command. Useful for surfacing controls at the right time. Available on P4 and S3. | `entity_id`: entity on a supported control card |
+| `close_modal` | Dismiss the popup and reveal the page underneath. | None |
+| `open_subpage` | Open a labeled Subpage without activating another card. Useful when an automation should show a group of related controls safely. | `label`: Subpage card label |
+| `close_subpage` | Return to the home screen; also closes a popup on that subpage. | None |
 
-Use the ESPHome action named after your device:
-
-```yaml
-action: esphome.<device_name>_navigate
-data:
-  target: "Lights"
-```
-
-Replace `<device_name>` with the ESPHome device name shown in Home Assistant. For example, if the device is called `hall_panel`, the action is:
-
-```yaml
-action: esphome.hall_panel_navigate
-data:
-  target: "Lights"
-```
-
-### Test It in Home Assistant
-
-Before using the action in an automation or dashboard button, test it from Home Assistant:
-
-1. Go to **Developer Tools**.
-2. Open the **Actions** tab.
-3. Search for `navigate` or your panel name, such as `hall_panel`.
-4. Select the ESPHome action for your panel.
-5. Enter the target page and click **Perform action**.
-
-For example:
+Example action to show the office light controls from an automation, such as one
+triggered by presence:
 
 ```yaml
-action: esphome.hall_panel_navigate
+action: esphome.hall_panel_open_modal
 data:
-  target: "Lights"
+  entity_id: light.office_ceiling
 ```
 
-To return to the home screen, use:
+`navigate` behaves like a tap: targeting an Action, toggle, webhook, lock, or
+other command card can run its configured action. Use `open_subpage` when you
+only want to open a Subpage. For `open_modal`, the entity must have a supported
+control card configured on the panel; this action displays its controls but does
+not operate the entity. Labels are case-insensitive; if duplicates exist, the
+first matching card opens. Opening actions wake the panel. Screen Lock and an
+active alarm display takeover prevent remote opens.
 
-```yaml
-action: esphome.hall_panel_navigate
-data:
-  target: "home"
-```
-
-The action is not an entity, so it will not appear in the entity list. It only appears in **Developer Tools** > **Actions** after the panel firmware has registered it with Home Assistant. If Home Assistant shows `Action not found` or `Unknown action selected`, update the panel firmware and reload or restart the ESPHome integration.
-
-The `target` value can be:
-
-- `home` or `main` to open the home screen.
-- The **Label** you set on a home-screen card, such as `Lights`, `Heating`, `Camera`, or `Media`. Matching is not case-sensitive, so `lights` and `Lights` work the same way.
-- `slot:3` to activate the card in home-screen slot 3.
-- `voice`, `mic`, `microphone`, `speaker`, `volume`, or `device_volume` on voice-enabled ESP32-P4-86 firmware to open the device volume and microphone control popup when **Voice Services** are enabled.
-
-You do not need to know a page number. Use the same label you gave the card on the home screen.
-
-If two home-screen cards use the same label, the first matching displayed slot is used. To avoid surprises, give cards you want to target a unique label. If Home Assistant sends a label or slot that does not exist, the panel logs a warning and stays on the current page.
-
-Targeting a normal home-screen card is the same as tapping it on the panel. Camera or image, climate, media volume, light control, cover, alarm, option-select, todo, and similar cards open their normal popup. Action, toggle, webhook, lock, garage, cover command, vacuum, mower, and other command cards can send real Home Assistant commands, so target those carefully.
-
-The panel wakes before navigating, so the action works when the screen is off, dimmed, or showing the clock screensaver. It does not change long-press behavior. If you use the [Home screen timeout](/features/idle), the panel will still return to the home screen using that normal setting.
+These are actions, not entities. If a newly installed action is missing from
+**Developer Tools > Actions**, update the panel firmware and reload the ESPHome
+integration. The panel logs rejected requests; Home Assistant actions do not
+return a result.
 
 ## Show State
 
@@ -105,3 +84,16 @@ Read-only cards such as Sensor, Date, Clock, World Clock, and Weather do not aff
 ## Moving Cards Between Pages
 
 You can cut, copy, and paste cards between the home screen and subpages. Right-click a card, choose **Cut** or **Copy**, then right-click an empty space on the destination page and choose **Paste**.
+
+## Copying Cards Between Controllers
+
+To copy a card to another EspControl panel:
+
+1. Right-click the card and choose **Copy Code**. If you selected several cards, choose **Copy Cards as Code**.
+2. The code is copied to your clipboard and a confirmation appears.
+3. Open the setup page for the other controller, right-click an empty position, and choose **Paste Code**.
+4. Paste the code into the box and choose **Paste**.
+
+Card codes include the card size and any attached subpage. When the destination screen is a different size, EspControl finds suitable empty positions and may reduce a large card to a single tile. The complete group is checked before anything is saved, so a multi-card transfer is not partly applied when there is insufficient room.
+
+Cards that use an internal relay, local action, or local sensor may need to be edited for the destination controller. Card codes can also contain private webhook URLs or headers, so keep them private and do not post them publicly.

@@ -3,7 +3,12 @@
 #include "image_decoder.h"
 #include "esphome/core/defines.h"
 #ifdef USE_ARTWORK_IMAGE_JPEG_SUPPORT
+// libjpeg's boolean macros change feature checks in ESP-IDF Bluetooth headers.
+#pragma push_macro("TRUE")
+#pragma push_macro("FALSE")
 #include <jpeglib.h>
+#pragma pop_macro("FALSE")
+#pragma pop_macro("TRUE")
 #include <csetjmp>
 #include <cstddef>
 #include <cstdint>
@@ -35,6 +40,9 @@ class JpegDecoder : public ImageDecoder {
   bool is_decoding() const override { return this->decode_started_ && !this->is_finished(); }
 
  protected:
+#if defined(USE_ESP_IDF) && defined(CONFIG_IDF_TARGET_ESP32P4)
+  int decode_hardware_(uint8_t *buffer, size_t size);
+#endif
   int start_decode_(uint8_t *buffer, size_t size);
   int decode_scanlines_();
   void cleanup_();

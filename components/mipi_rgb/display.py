@@ -47,7 +47,6 @@ from esphome.const import (
     CONF_DATA_RATE,
     CONF_DC_PIN,
     CONF_DIMENSIONS,
-    CONF_DISABLED,
     CONF_ENABLE_PIN,
     CONF_GREEN,
     CONF_HSYNC_PIN,
@@ -56,8 +55,6 @@ from esphome.const import (
     CONF_INIT_SEQUENCE,
     CONF_INVERT_COLORS,
     CONF_LAMBDA,
-    CONF_MIRROR_X,
-    CONF_MIRROR_Y,
     CONF_MODEL,
     CONF_NUMBER,
     CONF_RED,
@@ -84,6 +81,8 @@ mipi_rgb_spi = mipi_rgb_ns.class_(
 ColorOrder = display.display_ns.enum("ColorMode")
 
 DATA_PIN_SCHEMA = pins.internal_gpio_output_pin_schema
+CONF_BOUNCE_BUFFER_ROWS = "bounce_buffer_rows"
+CONF_DOUBLE_BUFFERED = "double_buffered"
 
 DriverChip("CUSTOM")
 
@@ -124,16 +123,7 @@ def data_pin_set(length):
 
 def model_schema(config):
     model = MODELS[config[CONF_MODEL].upper()]
-    transform = cv.Any(
-        cv.Schema(
-            {
-                cv.Required(CONF_MIRROR_X): cv.boolean,
-                cv.Required(CONF_MIRROR_Y): cv.boolean,
-                **model.swap_xy_schema(),
-            }
-        ),
-        cv.one_of(CONF_DISABLED, lower=True),
-    )
+    transform = model.transform_schema()
     # RPI model does not use an init sequence, indicates with empty list
     if model.initsequence is None:
         # Custom model requires an init sequence
@@ -176,6 +166,8 @@ def model_schema(config):
                 cv.frequency, cv.Range(min=4e6, max=100e6)
             ),
             model.option(CONF_PCLK_INVERTED, True): cv.boolean,
+            cv.Optional(CONF_DOUBLE_BUFFERED, default=False): cv.boolean,
+            cv.Optional(CONF_BOUNCE_BUFFER_ROWS, default=20): cv.int_range(min=0, max=255),
             iseqconf: cv.ensure_list(map_sequence),
             model.option(CONF_BYTE_ORDER, BYTE_ORDER_BIG): cv.one_of(
                 BYTE_ORDER_LITTLE, BYTE_ORDER_BIG, lower=True
@@ -239,13 +231,20 @@ def _config_schema(config):
     )(config)
     model = MODELS[config[CONF_MODEL].upper()]
     width, height = model_dimensions(config, model)
+    if config[CONF_BOUNCE_BUFFER_ROWS] and height % config[CONF_BOUNCE_BUFFER_ROWS] != 0:
+        raise cv.Invalid("bounce_buffer_rows must divide the display height")
+    if config[CONF_DOUBLE_BUFFERED] and not config[CONF_BOUNCE_BUFFER_ROWS]:
+        raise cv.Invalid("double_buffered requires LCD bounce buffers")
     has_writer = requires_buffer(config) or config.get(CONF_AUTO_CLEAR_ENABLED) is True
+    # LVGL rotates strips before the double-buffered driver copies them into
+    # the inactive frame. Single buffering can still use the IDF transform.
+    hardware_rotation = not config[CONF_DOUBLE_BUFFERED]
     try:
         display.add_metadata(
             config[CONF_ID],
             width,
             height,
-            has_hardware_rotation=False,
+            has_hardware_rotation=hardware_rotation,
             byte_order=config[CONF_BYTE_ORDER],
             has_writer=has_writer,
             rotation=model.rotation_as_transform(config),
@@ -259,7 +258,7 @@ def _config_schema(config):
             width,
             height,
             has_writer=has_writer,
-            has_hardware_rotation=False,
+            has_hardware_rotation=hardware_rotation,
         )
     return config
 
@@ -290,6 +289,10 @@ async def to_code(config):
     width, height = model_dimensions(config, model)
     var = cg.new_Pvariable(config[CONF_ID], width, height)
     cg.add(var.set_model(model.name))
+    cg.add(var.set_bounce_buffer_rows(config[CONF_BOUNCE_BUFFER_ROWS]))
+    if config[CONF_DOUBLE_BUFFERED]:
+        cg.add_define("USE_MIPI_RGB_DOUBLE_BUFFER")
+        cg.add(var.set_double_buffered(True))
     if enable_pin := config.get(CONF_ENABLE_PIN):
         enable = [await cg.gpio_pin_expression(pin) for pin in enable_pin]
         cg.add(var.set_enable_pins(enable))

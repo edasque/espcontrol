@@ -14,33 +14,36 @@
 # Touch wake is handled by the touchscreen on_touch in device.yaml.
 # =============================================================================
 
+button:
+  - platform: template
+    id: screen_wake
+    name: "${entity_screen_wake}"
+    icon: "mdi:monitor-shimmer"
+    disabled_by_default: false
+    on_press:
+      - script.execute: cover_art_pause_after_touch
+      - script.wait: cover_art_pause_after_touch
+      - script.execute: screensaver_wake
+
+text_sensor:
+  - platform: template
+    name: "Screen: Display Source"
+    id: screen_display_source
+    entity_category: diagnostic
+    icon: "mdi:monitor-eye"
+    update_interval: never
+
 globals:
-  - id: display_asleep
-    type: bool
-    initial_value: 'false'
-  - id: screen_schedule_asleep
-    type: bool
-    restore_value: true
-    initial_value: 'false'
-  - id: backlight_manual_off
-    type: bool
-    initial_value: 'false'
   - id: manual_wake_ms
     type: uint32_t
     initial_value: '0'
-  - id: screensaver_display_off_active
-    type: bool
-    initial_value: 'false'
-  - id: screensaver_dimmed_active
-    type: bool
-    initial_value: 'false'
   - id: screensaver_wake_touch_guard_active
     type: bool
     initial_value: 'false'
   - id: screensaver_wake_touch_guard_skip_once
     type: bool
     initial_value: 'false'
-  - id: display_takeover_suspended
+  - id: screensaver_wake_restore_pending
     type: bool
     initial_value: 'false'
   - id: screensaver_sensor_sleep_pending
@@ -49,15 +52,14 @@ globals:
   - id: presence_detected
     type: bool
     initial_value: 'false'
+  - id: schedule_presence_detected
+    type: bool
+    initial_value: 'false'
   - id: media_player_playing
     type: bool
     initial_value: 'false'
-  - id: is_clock_showing
-    type: bool
-    initial_value: 'false'
-  - id: screensaver_fade_start_level
-    type: float
-    initial_value: '1.0'
+  - id: screensaver_fade_out
+    type: espcontrol::BacklightFade
   - id: backlight_force_next_write
     type: bool
     initial_value: 'false'
@@ -67,6 +69,10 @@ globals:
   - id: screensaver_dimmed_target_level
     type: float
     initial_value: '0.10'
+  - id: dimmed_brightness_migrated
+    type: bool
+    restore_value: true
+    initial_value: 'false'
   - id: clock_brightness_migrated
     type: bool
     restore_value: true
@@ -84,7 +90,18 @@ globals:
   - id: screensaver_action_clock
     type: bool
     initial_value: 'false'
+  - id: screensaver_action_sensor_value
+    type: bool
+    initial_value: 'false'
   - id: screensaver_action_dimmed
+    type: bool
+    initial_value: 'false'
+  - id: screensaver_action_camera
+    type: bool
+    initial_value: 'false'
+  # Connectivity setup must remain visible even when a restored time-based
+  # schedule would otherwise keep the panel dark while time is unavailable.
+  - id: connectivity_setup_display_active
     type: bool
     initial_value: 'false'
 
@@ -93,10 +110,30 @@ esphome:
     priority: -240
     then:
       - lambda: |-
+          force_screensaver_action() = []() { id(force_screensaver).execute(); };
+          show_screen_lock_pin() = []() { id(screensaver_pin_refresh_ui).execute(); };
+          return_screen_lock_view() = []() {
+            const auto view = espcontrol::screensaver_pin().return_view();
+            if (view.target_mode != espcontrol::DisplayMode::ACTIVE &&
+                view.target_mode != espcontrol::DisplayMode::SETUP_DIMMED) {
+              id(manual_wake_ms) = 0;
+              id(screen_schedule_wake_timeout_check).stop();
+              id(cover_art_delay_timer).stop();
+              if (view.target_mode == espcontrol::DisplayMode::COVER_ART) {
+                id(cover_art_manual_pause_until_ms) = 0;
+              }
+              screensaver_pin_restore_previous_view(id(espcontrol_app).display(), view);
+              id(display_mode_reconcile).execute();
+            }
+            id(screensaver_pin_refresh_ui).execute();
+          };
           auto update_screensaver_action_cache = []() {
             std::string action = id(screensaver_action).current_option();
             id(screensaver_action_clock) = screensaver_action_clock_mode(action);
+            id(screensaver_action_sensor_value) = screensaver_action_sensor_value_mode(action);
             id(screensaver_action_dimmed) = screensaver_action_dimmed_mode(action);
+            id(screensaver_action_camera) =
+                ${screensaver_camera_supported} && screensaver_action_camera_mode(action);
           };
           update_screensaver_action_cache();
 
@@ -143,10 +180,752 @@ esphome:
             id(clock_brightness_migrated) = true;
             global_preferences->sync();
           }
+
+          if (!id(dimmed_brightness_migrated)) {
+            float legacy_dimmed_pct = id(screensaver_dimmed_brightness).state;
+            if (std::isnan(legacy_dimmed_pct) || legacy_dimmed_pct <= 0.0f) {
+              legacy_dimmed_pct = 10.0f;
+            }
+            if (legacy_dimmed_pct < 1.0f) legacy_dimmed_pct = 1.0f;
+            if (legacy_dimmed_pct > 100.0f) legacy_dimmed_pct = 100.0f;
+
+            auto day_call = id(screensaver_dimmed_brightness_day).make_call();
+            day_call.set_value(legacy_dimmed_pct);
+            day_call.perform();
+
+            auto night_call = id(screensaver_dimmed_brightness_night).make_call();
+            night_call.set_value(legacy_dimmed_pct);
+            night_call.perform();
+
+            id(dimmed_brightness_migrated) = true;
+            global_preferences->sync();
+          }
       - delay: 10s
       - lambda: 'id(clock_brightness_legacy_sync_ready) = true;'
 
 script:
+  - id: screensaver_pin_refresh_ui
+    mode: single
+    then:
+      - lambda: |-
+          const auto view = id(espcontrol_app).display().resolve();
+          const bool active = view.target_mode == espcontrol::DisplayMode::ACTIVE;
+          if (!active && view.target_mode != espcontrol::DisplayMode::SETUP_DIMMED) {
+            espcontrol::screensaver_pin().arm(view);
+          }
+          screensaver_pin_refresh(active, id(${cover_art_title_font})->get_lv_font(),
+                                 id(${media_title_font})->get_lv_font(),
+                                 id(${icon_font})->get_lv_font(),
+                                 id(screensaver_wake_touch_guard_active));
+      - script.execute: cover_art_update_playback_control
+
+  # The controller owns decisions; this adapter is the only path that applies
+  # migrated ACTIVE, SETUP_DIMMED, DIMMED, CLOCK, COVER_ART, and DISPLAY_OFF transitions.
+  - id: display_mode_apply_transition
+    mode: restart
+    parameters:
+      generation: int
+      target_mode: int
+      previous_mode: int
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return id(espcontrol_app).display().transition_is_current(
+                  static_cast<uint32_t>(generation),
+                  static_cast<espcontrol::DisplayMode>(target_mode));
+          then:
+            - lambda: |-
+                const auto mode = static_cast<espcontrol::DisplayMode>(target_mode);
+                if (mode != espcontrol::DisplayMode::ACTIVE &&
+                    mode != espcontrol::DisplayMode::SETUP_DIMMED) {
+                  espcontrol::screensaver_pin().arm(id(espcontrol_app).display().resolve());
+                  screensaver_pin_hide();
+                }
+                #ifdef USE_ESP32_VARIANT_ESP32P4
+                if (mode == espcontrol::DisplayMode::DISPLAY_OFF) {
+                  const auto &display = id(espcontrol_app).display();
+                  const auto transition = display.resolve();
+                  const bool automatic = transition.winning_source == espcontrol::DisplayRequestSource::IDLE_TIMER ||
+                                         transition.winning_source == espcontrol::DisplayRequestSource::PRESENCE_SENSOR;
+                  const bool retain = automatic && transition.previous_mode == espcontrol::DisplayMode::ACTIVE &&
+                                      !display.takeover_active(espcontrol::DisplayTakeoverKind::INTERACTIVE) &&
+                                      !display.takeover_active(espcontrol::DisplayTakeoverKind::CRITICAL) &&
+                                      lv_scr_act() == id(main_page)->obj && !id(my_display).is_failed() &&
+                                      !espcontrol::screensaver_pin().enabled() && !espcontrol::screensaver_pin().locked();
+                  // Decide before the overlay cleanup can apply clock-bar visibility.
+                  espcontrol::p4_dashboard_wake().rotation = retain ? static_cast<int>(id(main_lvgl).get_rotation()) : -1;
+                }
+                #endif
+
+            - lambda: |-
+                const auto transition = id(espcontrol_app).display().resolve();
+                const bool schedule_owned = transition.winning_source.has_value() &&
+                    (*transition.winning_source == espcontrol::DisplayRequestSource::BOOT_GUARD ||
+                     *transition.winning_source == espcontrol::DisplayRequestSource::SCREEN_SCHEDULE);
+                if (schedule_owned && transition.target_mode == espcontrol::DisplayMode::CLOCK) {
+                  backlight_close_modals_for_display_takeover();
+                }
+            - if:
+                condition:
+                  lambda: 'return target_mode != static_cast<int>(espcontrol::DisplayMode::COVER_ART);'
+                then:
+                  - lambda: |-
+                      ESP_LOGD("display_mode", "Generation %u: hiding cover art before %s",
+                               static_cast<unsigned>(generation),
+                               espcontrol::display_mode_name(
+                                   static_cast<espcontrol::DisplayMode>(target_mode)));
+                  - script.execute:
+                      id: cover_art_hide_effect
+                      generation: !lambda 'return generation;'
+                      target_mode: !lambda 'return target_mode;'
+                  - script.wait: cover_art_hide_effect
+            - if:
+                condition:
+                  lambda: 'return target_mode != static_cast<int>(espcontrol::DisplayMode::CAMERA);'
+                then:
+                  - script.execute:
+                      id: camera_screensaver_hide_effect
+                      generation: !lambda 'return generation;'
+                      target_mode: !lambda 'return target_mode;'
+                  - script.wait: camera_screensaver_hide_effect
+            - if:
+                condition:
+                  lambda: 'return target_mode == static_cast<int>(espcontrol::DisplayMode::ACTIVE);'
+                then:
+                  - script.execute:
+                      id: display_mode_effect_active
+                      generation: !lambda 'return generation;'
+                      previous_mode: !lambda 'return previous_mode;'
+                  - script.wait: display_mode_effect_active
+                  - if:
+                      condition:
+                        lambda: |-
+                              return id(espcontrol_app).display().transition_is_current(
+                                  static_cast<uint32_t>(generation), espcontrol::DisplayMode::ACTIVE);
+                      then:
+                        - lambda: |-
+                            id(espcontrol_app).display().complete_transition(
+                                static_cast<uint32_t>(generation), espcontrol::DisplayMode::ACTIVE,
+                                millis());
+                        - script.execute: display_active_finalize
+                else:
+                  - if:
+                      condition:
+                        lambda: 'return target_mode == static_cast<int>(espcontrol::DisplayMode::SETUP_DIMMED);'
+                      then:
+                        - script.execute:
+                            id: display_mode_effect_setup_dimmed
+                            generation: !lambda 'return generation;'
+                        - script.wait: display_mode_effect_setup_dimmed
+                        - lambda: |-
+                            id(espcontrol_app).display().complete_transition(
+                                static_cast<uint32_t>(generation), espcontrol::DisplayMode::SETUP_DIMMED,
+                                millis());
+                      else:
+                        - if:
+                            condition:
+                              lambda: 'return target_mode == static_cast<int>(espcontrol::DisplayMode::DIMMED);'
+                            then:
+                              - script.execute: screensaver_dimmed_refresh_brightness
+                              - script.wait: screensaver_dimmed_refresh_brightness
+                              - if:
+                                  condition:
+                                    lambda: |-
+                                      return id(espcontrol_app).display().transition_is_current(
+                                          static_cast<uint32_t>(generation), espcontrol::DisplayMode::DIMMED);
+                                  then:
+                                    - script.execute:
+                                        id: show_dimmed_view
+                                        generation: !lambda 'return generation;'
+                                    - script.wait: show_dimmed_view
+                                    - lambda: |-
+                                        id(espcontrol_app).display().complete_transition(
+                                            static_cast<uint32_t>(generation), espcontrol::DisplayMode::DIMMED,
+                                            millis());
+                            else:
+                              - if:
+                                  condition:
+                                    lambda: 'return target_mode == static_cast<int>(espcontrol::DisplayMode::CLOCK);'
+                                  then:
+                                    - lambda: |-
+                                        ESP_LOGD("display_mode", "Generation %u: presenting clock",
+                                                 static_cast<unsigned>(generation));
+                                    - script.execute: clock_screensaver_refresh_brightness
+                                    - script.wait: clock_screensaver_refresh_brightness
+                                    - if:
+                                        condition:
+                                          lambda: |-
+                                            return id(espcontrol_app).display().transition_is_current(
+                                                static_cast<uint32_t>(generation), espcontrol::DisplayMode::CLOCK);
+                                        then:
+                                          - script.execute:
+                                              id: show_clock_view
+                                              generation: !lambda 'return generation;'
+                                          - script.wait: show_clock_view
+                                          - lambda: |-
+                                              id(espcontrol_app).display().complete_transition(
+                                                  static_cast<uint32_t>(generation), espcontrol::DisplayMode::CLOCK,
+                                                  millis());
+                                  else:
+                                    - if:
+                                        condition:
+                                          lambda: 'return target_mode == static_cast<int>(espcontrol::DisplayMode::CAMERA);'
+                                        then:
+                                          - script.execute:
+                                              id: display_mode_effect_camera
+                                              generation: !lambda 'return generation;'
+                                          - script.wait: display_mode_effect_camera
+                                          - lambda: |-
+                                              id(espcontrol_app).display().complete_transition(
+                                                  static_cast<uint32_t>(generation), espcontrol::DisplayMode::CAMERA,
+                                                  millis());
+                                        else:
+                                          - if:
+                                              condition:
+                                                lambda: 'return target_mode == static_cast<int>(espcontrol::DisplayMode::DISPLAY_OFF);'
+                                              then:
+                                                - script.execute:
+                                                    id: display_mode_effect_off
+                                                    generation: !lambda 'return generation;'
+                                                - script.wait: display_mode_effect_off
+                                                - lambda: |-
+                                                    id(espcontrol_app).display().complete_transition(
+                                                        static_cast<uint32_t>(generation), espcontrol::DisplayMode::DISPLAY_OFF,
+                                                        millis());
+                                              else:
+                                                - if:
+                                                    condition:
+                                                      lambda: 'return target_mode == static_cast<int>(espcontrol::DisplayMode::COVER_ART);'
+                                                    then:
+                                                      - globals.set:
+                                                          id: cover_art_transition_generation
+                                                          value: !lambda 'return static_cast<uint32_t>(generation);'
+                                                      - script.execute:
+                                                          id: display_mode_effect_cover_art
+                                                          generation: !lambda 'return generation;'
+                                                      - script.wait: display_mode_effect_cover_art
+                                                      - lambda: |-
+                                                          id(espcontrol_app).display().complete_transition(
+                                                              static_cast<uint32_t>(generation), espcontrol::DisplayMode::COVER_ART,
+                                                              millis());
+      - lambda: |-
+          const auto &controller = id(espcontrol_app).display();
+          if (controller.last_completed_generation() ==
+              static_cast<uint32_t>(generation)) {
+            ESP_LOGD("display_mode",
+                     "Completed generation %u: %s -> %s in %u ms",
+                     static_cast<unsigned>(generation),
+                     espcontrol::display_mode_name(
+                         static_cast<espcontrol::DisplayMode>(previous_mode)),
+                     espcontrol::display_mode_name(
+                         static_cast<espcontrol::DisplayMode>(target_mode)),
+                     static_cast<unsigned>(
+                         controller.last_transition_elapsed_ms()));
+          }
+
+  - id: display_mode_effect_active
+    mode: restart
+    parameters:
+      generation: int
+      previous_mode: int
+    then:
+      - if:
+          condition:
+            lambda: |-
+              #ifdef ESPCONTROL_UI_PROFILE_GUITION_ESP32_S3_4848S040
+              // The RGB panel still has the dashboard frame from automatic sleep.
+              // Reveal it before resuming LVGL, which invalidates the whole page.
+              const auto &controller = id(espcontrol_app).display();
+              return previous_mode == static_cast<int>(espcontrol::DisplayMode::DISPLAY_OFF) &&
+                     controller.transition_is_current(
+                         static_cast<uint32_t>(generation), espcontrol::DisplayMode::ACTIVE) &&
+                     !controller.takeover_active(espcontrol::DisplayTakeoverKind::INTERACTIVE) &&
+                     !controller.takeover_active(espcontrol::DisplayTakeoverKind::CRITICAL) &&
+                     id(main_lvgl).is_paused() && !id(my_display).is_failed() &&
+                     id(s3_retained_dashboard_rotation) == static_cast<int>(id(main_lvgl).get_rotation()) &&
+                     lv_scr_act() == id(main_page)->obj &&
+                     !espcontrol::screensaver_pin().enabled() && !espcontrol::screensaver_pin().locked();
+              #else
+              return false;
+              #endif
+          then:
+            - script.execute: backlight_apply_brightness
+            - lambda: |-
+                ESP_LOGD("display_mode", "Restored retained dashboard before redraw at %u ms",
+                         static_cast<unsigned>(
+                             id(espcontrol_app).display().transition_elapsed_ms(millis())));
+      - lambda: |-
+          #ifdef USE_ESP32_VARIANT_ESP32P4
+          auto &dashboard = espcontrol::p4_dashboard_wake();
+          const auto &display = id(espcontrol_app).display();
+          if (previous_mode != static_cast<int>(espcontrol::DisplayMode::DISPLAY_OFF) ||
+              !display.transition_is_current(static_cast<uint32_t>(generation), espcontrol::DisplayMode::ACTIVE) ||
+              display.takeover_active(espcontrol::DisplayTakeoverKind::INTERACTIVE) ||
+              display.takeover_active(espcontrol::DisplayTakeoverKind::CRITICAL) ||
+              !dashboard.matches(static_cast<int>(id(main_lvgl).get_rotation())) ||
+              lv_scr_act() != id(main_page)->obj || id(my_display).is_failed() ||
+              espcontrol::screensaver_pin().enabled() || espcontrol::screensaver_pin().locked()) {
+            dashboard.rotation = -1;
+            return;
+          }
+          dashboard.revealing = true;
+          id(backlight_apply_brightness).execute();
+          dashboard.revealing = false;
+          ESP_LOGD("display_mode", "Revealed retained P4 dashboard at %u ms",
+                   static_cast<unsigned>(display.transition_elapsed_ms(millis())));
+          #endif
+      - if:
+          condition:
+            lambda: |-
+              #ifdef USE_ESP32_VARIANT_ESP32P4
+              // A P4 that stayed active already has a current dashboard in scanout.
+              if (espcontrol::p4_dashboard_wake().rotation >= 0) return id(main_lvgl).is_paused();
+              #endif
+              return true;
+          then:
+            - lvgl.resume:
+      - script.execute: screensaver_pin_refresh_ui
+      - lvgl.widget.hide: dim_screensaver_touch_guard
+      - if:
+          condition:
+            lambda: 'return previous_mode == static_cast<int>(espcontrol::DisplayMode::CLOCK);'
+          then:
+            - script.execute: clock_bar_apply
+            - if:
+                condition:
+                  lambda: 'return lv_scr_act() == id(screen_off_page)->obj;'
+                then:
+                  - script.execute: navigate_after_api
+            - script.execute: backlight_apply_brightness
+            - delay: 300ms
+            - lambda: |-
+                if (!id(espcontrol_app).display().transition_is_current(
+                      static_cast<uint32_t>(generation), espcontrol::DisplayMode::ACTIVE)) {
+                  id(display_mode_effect_active).stop();
+                }
+            - script.execute: hide_clock_view
+          else:
+            - script.execute: hide_clock_view
+            # The cover-art overlay is already hidden before this effect runs.
+            # Do not hold the controls screen for the clock-screen settling
+            # delay: the large artwork has just triggered a full redraw and a
+            # direct hand-off makes the dismissal feel substantially quicker.
+            - if:
+                condition:
+                  lambda: |-
+                    #ifdef ESPCONTROL_UI_PROFILE_GUITION_ESP32_S3_4848S040
+                    // Select the dashboard before LVGL can redraw the black sleep page.
+                    if (previous_mode == static_cast<int>(espcontrol::DisplayMode::DISPLAY_OFF)) {
+                      return false;
+                    }
+                    #endif
+                    #ifdef USE_ESP32_VARIANT_ESP32P4
+                    if (espcontrol::p4_dashboard_wake().rotation >= 0) return false;
+                    #endif
+                    return previous_mode != static_cast<int>(espcontrol::DisplayMode::COVER_ART);
+                then:
+                  - delay: 100ms
+                  - lambda: |-
+                      if (!id(espcontrol_app).display().transition_is_current(
+                            static_cast<uint32_t>(generation), espcontrol::DisplayMode::ACTIVE)) {
+                        id(display_mode_effect_active).stop();
+                      }
+            - if:
+                condition:
+                  lambda: 'return lv_scr_act() == id(screen_off_page)->obj;'
+                then:
+                  - script.execute: navigate_after_api
+            - if:
+                condition:
+                  lambda: |-
+                    #ifdef USE_ESP32_VARIANT_ESP32P4
+                    if (espcontrol::p4_dashboard_wake().rotation >= 0) return false;
+                    #endif
+                    return previous_mode != static_cast<int>(espcontrol::DisplayMode::COVER_ART);
+                then:
+                  - delay: 50ms
+                  - lambda: |-
+                      if (!id(espcontrol_app).display().transition_is_current(
+                            static_cast<uint32_t>(generation), espcontrol::DisplayMode::ACTIVE)) {
+                        id(display_mode_effect_active).stop();
+                      }
+            - script.execute: clock_bar_apply
+            - script.execute: backlight_apply_brightness
+      - lambda: |-
+          #ifdef USE_ESP32_VARIANT_ESP32P4
+          espcontrol::p4_dashboard_wake().rotation = -1;
+          #endif
+          image_card_resume_pipeline();
+      # Re-arm the cover art delay whenever the display settles back on the plain
+      # active screen while media is playing. The delay timer is armed on wake and
+      # playback edges, but any active transition first runs hide_cover_art_view,
+      # which stops that timer; e.g. closing a modal after a touch wake leaves the
+      # panel on the home screen with no timer and no further edge to restart it
+      # (issue #2129). This landing hook restarts it. Skipped while a modal/alarm
+      # takeover is up, so cover art never appears over an open modal.
+      - if:
+          condition:
+            lambda: |-
+              auto &display = id(espcontrol_app).display();
+              return id(cover_art_screensaver_enabled).state &&
+                     id(cover_art_media_playing) &&
+                     !id(cover_art_media_player_entity).state.empty() &&
+                     display.target_mode_is(espcontrol::DisplayMode::ACTIVE) &&
+                     !display.takeover_active(espcontrol::DisplayTakeoverKind::INTERACTIVE) &&
+                     !display.takeover_active(espcontrol::DisplayTakeoverKind::CRITICAL) &&
+                     !alarm_display_takeover_active();
+          then:
+            - script.execute: cover_art_start_delay
+
+  - id: display_mode_effect_setup_dimmed
+    mode: restart
+    parameters:
+      generation: int
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return id(espcontrol_app).display().transition_is_current(
+                  static_cast<uint32_t>(generation), espcontrol::DisplayMode::SETUP_DIMMED);
+          then:
+            - lvgl.resume:
+            - lvgl.widget.hide: dim_screensaver_touch_guard
+            - script.execute: hide_clock_view
+            - script.execute: screensaver_pin_refresh_ui
+            - script.execute:
+                id: backlight_note_internal_brightness
+                brightness: 0.5
+            - light.turn_on:
+                id: display_backlight
+                brightness: 50%
+                transition_length: 2s
+
+  # Mirror sources scheduled for later PRs so their established priority still
+  # blocks migrated effects. Only migrated request sources are changed outside
+  # this reconciliation point.
+  - id: display_mode_reconcile
+    mode: restart
+    then:
+      - lambda: |-
+          auto &controller = id(espcontrol_app).display();
+          auto set_request = [&controller](espcontrol::DisplayRequestSource source,
+                                           bool active,
+                                           espcontrol::DisplayMode mode) {
+            if (active) controller.request(source, mode);
+            else controller.clear(source);
+          };
+
+          auto now = panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now());
+          const bool setup_page_active =
+              lv_scr_act() == id(ha_setup_page)->obj ||
+              lv_scr_act() == id(ha_actions_page)->obj ||
+              lv_scr_act() == id(button_setup_page)->obj;
+          const bool onboarding =
+          #if defined(USE_WIFI) && !defined(USE_ETHERNET)
+                                  !wifi::global_wifi_component->is_connected() ||
+          #endif
+                                  id(connectivity_setup_display_active) ||
+                                  (id(button_order).state.empty() && setup_page_active);
+          const bool waiting_for_time = !onboarding && screen_schedule_waiting_for_time(
+              id(screen_schedule_trigger).state, id(schedule_enabled).state, now.is_valid());
+          const bool schedule_night = !onboarding && screen_schedule_night_active(
+              id(screen_schedule_trigger).state,
+              id(schedule_enabled).state,
+              id(schedule_presence_detected),
+              now.is_valid(),
+              now.is_valid() ? now.hour : 0,
+              (int) id(schedule_on_hour).state,
+              (int) id(schedule_off_hour).state,
+              id(screen_schedule_sensor_activation).current_option());
+          const bool schedule_was_active = controller.request_active(
+              espcontrol::DisplayRequestSource::SCREEN_SCHEDULE);
+          const bool schedule_ended = schedule_was_active && !schedule_night;
+
+          // A scheduled clock is already an idle presentation. Hand it straight
+          // to the current screensaver policy instead of briefly waking the UI.
+          // Inspect the winner before clearing USER_WAKE so both callback orders
+          // preserve a deliberate temporary wake across the schedule boundary.
+          const bool leaving_scheduled_clock = schedule_ended &&
+              controller.target_source_is(espcontrol::DisplayRequestSource::SCREEN_SCHEDULE) &&
+              controller.target_mode_is(espcontrol::DisplayMode::CLOCK);
+          if (schedule_ended) {
+            id(manual_wake_ms) = 0;
+            id(screen_schedule_wake_timeout_check).stop();
+            controller.clear(espcontrol::DisplayRequestSource::IDLE_TIMER);
+            controller.clear(espcontrol::DisplayRequestSource::PRESENCE_SENSOR);
+            const bool sensor_idle = id(screensaver_mode).state == "sensor" &&
+                                     !id(presence_detected);
+            const bool playback_prevents_sleep =
+                id(cover_art_screensaver_enabled).state &&
+                id(media_player_sleep_prevention_enabled).state &&
+                id(media_player_playing);
+            if (leaving_scheduled_clock && !onboarding &&
+                (id(screensaver_mode).state == "timer" || sensor_idle) &&
+                !playback_prevents_sleep) {
+              const auto idle_mode = (id(screensaver_action_clock) || id(screensaver_action_sensor_value))
+                  ? espcontrol::DisplayMode::CLOCK
+                  : (id(screensaver_action_dimmed) ? espcontrol::DisplayMode::DIMMED
+                     : (id(screensaver_action_camera) ? espcontrol::DisplayMode::CAMERA
+                                                     : espcontrol::DisplayMode::DISPLAY_OFF));
+              controller.request(sensor_idle ? espcontrol::DisplayRequestSource::PRESENCE_SENSOR
+                                             : espcontrol::DisplayRequestSource::IDLE_TIMER,
+                                 idle_mode);
+            }
+          }
+
+          id(screen_schedule_observe_timed_window).execute(true);
+
+          set_request(espcontrol::DisplayRequestSource::ONBOARDING, onboarding,
+                      espcontrol::DisplayMode::ACTIVE);
+          if (onboarding) {
+            controller.clear(espcontrol::DisplayRequestSource::SETUP_TIMEOUT);
+          }
+          set_request(espcontrol::DisplayRequestSource::BOOT_GUARD, waiting_for_time,
+                      espcontrol::DisplayMode::DISPLAY_OFF);
+          set_request(espcontrol::DisplayRequestSource::USER_WAKE,
+                      id(manual_wake_ms) != 0, espcontrol::DisplayMode::ACTIVE);
+          if (schedule_night) {
+            const auto schedule_mode = id(schedule_mode_always_on)
+                ? espcontrol::DisplayMode::ACTIVE
+                : (id(schedule_mode_clock) ? espcontrol::DisplayMode::CLOCK
+                                           : espcontrol::DisplayMode::DISPLAY_OFF);
+            controller.request(espcontrol::DisplayRequestSource::SCREEN_SCHEDULE,
+                               schedule_mode);
+
+          } else {
+            controller.clear(espcontrol::DisplayRequestSource::SCREEN_SCHEDULE);
+          }
+
+          // The clock bar's optional moon tracks the night schedule. Re-lay the
+          // bar out only on a change so the every-minute schedule check does not
+          // repeat the work.
+          if (schedule_night != id(clock_bar_night_mode_active)) {
+            id(clock_bar_night_mode_active) = schedule_night;
+            id(clock_bar_apply).execute();
+          }
+
+          // Playback that began while the night schedule was blocking the
+          // display did not yet create a media request. Re-evaluate it from
+          // live state when normal hours resume.
+          if (schedule_ended && id(cover_art_media_playing) &&
+              id(cover_art_screensaver_enabled).state) {
+            id(cover_art_playback_started).execute();
+          }
+
+          // A retained pause is valid only while this presentation remains
+          // visible. Schedule, manual sleep, and modal takeovers end the session.
+          if (!controller.target_mode_is(espcontrol::DisplayMode::COVER_ART)) {
+            if (id(cover_art_playback_control).retains_pause(id(cover_art_active_media_player_entity))) {
+              controller.clear(espcontrol::DisplayRequestSource::MEDIA_PLAYBACK);
+            }
+            id(cover_art_playback_control).reset();
+          }
+          auto transition = controller.resolve();
+          const char *source = transition.winning_takeover
+              ? espcontrol::display_takeover_name(transition.winning_takeover)
+              : espcontrol::display_request_source_name(transition.winning_source);
+          if (id(screen_display_source).state != source) {
+            id(screen_display_source).publish_state(source);
+          }
+          const bool migrated_target =
+              transition.target_mode == espcontrol::DisplayMode::ACTIVE ||
+              transition.target_mode == espcontrol::DisplayMode::SETUP_DIMMED ||
+              transition.target_mode == espcontrol::DisplayMode::DIMMED ||
+              transition.target_mode == espcontrol::DisplayMode::CLOCK ||
+              transition.target_mode == espcontrol::DisplayMode::CAMERA ||
+              transition.target_mode == espcontrol::DisplayMode::COVER_ART ||
+              transition.target_mode == espcontrol::DisplayMode::DISPLAY_OFF;
+
+          if (controller.transition_in_progress(transition)) {
+            if (id(display_mode_apply_transition).is_running()) {
+              if (controller.transition_warning_due(millis(), 2000)) {
+                ESP_LOGW("display_mode",
+                         "Generation %u remains in progress after %u ms: %s -> %s (source=%s)",
+                         static_cast<unsigned>(transition.generation),
+                         static_cast<unsigned>(controller.transition_elapsed_ms(millis())),
+                         espcontrol::display_mode_name(transition.previous_mode),
+                         espcontrol::display_mode_name(transition.target_mode),
+                         espcontrol::display_request_source_name(transition.winning_source));
+              }
+              return;
+            }
+            ESP_LOGW("display_mode",
+                     "Recovering stopped generation %u: %s -> %s (source=%s)",
+                     static_cast<unsigned>(transition.generation),
+                     espcontrol::display_mode_name(transition.previous_mode),
+                     espcontrol::display_mode_name(transition.target_mode),
+                     espcontrol::display_request_source_name(transition.winning_source));
+            controller.cancel_transition();
+            transition = controller.resolve();
+          } else if (controller.has_transition_in_progress()) {
+            const auto *cancelled = controller.in_flight_transition();
+            if (cancelled != nullptr) {
+              ESP_LOGD("display_mode",
+                       "Cancelling generation %u: %s -> %s (source=%s)",
+                       static_cast<unsigned>(cancelled->generation),
+                       espcontrol::display_mode_name(cancelled->previous_mode),
+                       espcontrol::display_mode_name(cancelled->target_mode),
+                       espcontrol::display_request_source_name(cancelled->winning_source));
+            }
+            controller.cancel_transition();
+            transition = controller.resolve();
+          }
+
+          const bool transition_required =
+              controller.transition_required(transition) ||
+              controller.presentation_incomplete();
+          if (transition.target_mode == espcontrol::DisplayMode::CAMERA &&
+              !transition_required &&
+              id(camera_screensaver_transition_generation) != transition.generation) {
+            // A lower-priority request can advance the controller generation while
+            // Camera remains the winner. Keep camera downloads current just like
+            // the cover-art path above.
+            id(camera_screensaver_transition_generation) = transition.generation;
+          }
+          if (transition.target_mode == espcontrol::DisplayMode::COVER_ART &&
+              !transition_required &&
+              id(cover_art_transition_generation) != transition.generation) {
+            // A lower-priority idle or presence request can change the global
+            // controller generation while media remains the winner. Adopt that
+            // generation so in-flight artwork remains current; actual cover-art
+            // dismissal or replacement still runs the guarded hide adapter.
+            const uint32_t previous_cover_generation = id(cover_art_transition_generation);
+            id(cover_art_transition_generation) = transition.generation;
+            if (id(cover_art_download_generation) == previous_cover_generation) {
+              id(cover_art_download_generation) = transition.generation;
+            }
+          }
+          if (!migrated_target || !transition_required) return;
+          const bool recovery = controller.presentation_incomplete();
+          if (!controller.start_transition(transition, millis())) return;
+          ESP_LOGD("display_mode",
+                   "Starting generation %u: %s -> %s (source=%s, takeover=%s, recovery=%s)",
+                   static_cast<unsigned>(transition.generation),
+                   espcontrol::display_mode_name(transition.previous_mode),
+                   espcontrol::display_mode_name(transition.target_mode),
+                   espcontrol::display_request_source_name(transition.winning_source),
+                   espcontrol::display_takeover_name(transition.winning_takeover),
+                   recovery ? "true" : "false");
+          id(display_mode_apply_transition).execute(
+              static_cast<int32_t>(transition.generation),
+              static_cast<int32_t>(transition.target_mode),
+              static_cast<int32_t>(transition.previous_mode));
+
+  - id: display_mode_request_cover_art
+    mode: restart
+    then:
+      - lambda: |-
+          id(espcontrol_app).display().request(
+              espcontrol::DisplayRequestSource::MEDIA_PLAYBACK,
+              espcontrol::DisplayMode::COVER_ART);
+      - script.execute: display_mode_reconcile
+      - script.wait: display_mode_reconcile
+      - script.wait: display_mode_apply_transition
+
+  - id: display_mode_clear_cover_art
+    mode: restart
+    then:
+      - lambda: |-
+          id(espcontrol_app).display().clear(
+              espcontrol::DisplayRequestSource::MEDIA_PLAYBACK);
+      - script.execute: display_mode_reconcile
+      - script.wait: display_mode_reconcile
+      - script.wait: display_mode_apply_transition
+
+  - id: display_mode_request_automatic
+    mode: restart
+    parameters:
+      target_mode: int
+    then:
+      - lambda: |-
+          auto &controller = id(espcontrol_app).display();
+          const auto source = id(screensaver_sensor_sleep_pending)
+              ? espcontrol::DisplayRequestSource::PRESENCE_SENSOR
+              : espcontrol::DisplayRequestSource::IDLE_TIMER;
+          const auto other = source == espcontrol::DisplayRequestSource::PRESENCE_SENSOR
+              ? espcontrol::DisplayRequestSource::IDLE_TIMER
+              : espcontrol::DisplayRequestSource::PRESENCE_SENSOR;
+          controller.clear(other);
+          controller.request(source, static_cast<espcontrol::DisplayMode>(target_mode));
+      - script.execute: display_mode_reconcile
+
+  - id: display_mode_clear_automatic
+    mode: restart
+    then:
+      - lambda: |-
+          id(espcontrol_app).display().clear(espcontrol::DisplayRequestSource::IDLE_TIMER);
+          id(espcontrol_app).display().clear(espcontrol::DisplayRequestSource::PRESENCE_SENSOR);
+      - script.execute: display_mode_reconcile
+
+  - id: display_mode_request_setup_dimmed
+    mode: restart
+    then:
+      - lambda: |-
+          id(espcontrol_app).display().request(
+              espcontrol::DisplayRequestSource::SETUP_TIMEOUT,
+              espcontrol::DisplayMode::SETUP_DIMMED);
+      - script.execute: display_mode_reconcile
+
+  - id: display_mode_clear_setup_dimmed
+    mode: restart
+    then:
+      - lambda: |-
+          id(espcontrol_app).display().clear(
+              espcontrol::DisplayRequestSource::SETUP_TIMEOUT);
+      - script.execute: display_mode_reconcile
+
+  # Successful ACTIVE transitions and boot navigation share this finalizer.
+  # Wait for the effect adapter and page change before restoring normal UI and
+  # idle handling. Reconciliation alone must never restart the idle countdown.
+  - id: display_active_finalize
+    mode: restart
+    then:
+      - script.wait: display_mode_apply_transition
+      - delay: 50ms
+      - if:
+          condition:
+            lambda: |-
+              const auto &controller = id(espcontrol_app).display();
+              return !controller.has_transition_in_progress() &&
+                     controller.current_mode_is(espcontrol::DisplayMode::ACTIVE) &&
+                     controller.target_mode_is(espcontrol::DisplayMode::ACTIVE);
+          then:
+            - if:
+                condition:
+                  lambda: 'return lv_scr_act() == id(main_page)->obj;'
+                then:
+                  - script.execute: clock_bar_apply
+                  - script.wait: clock_bar_apply
+                  - script.execute: backlight_apply_brightness
+                  - script.wait: backlight_apply_brightness
+            - script.execute: screensaver_idle_check
+            - script.execute: home_screen_idle_check
+
+  # Typed takeover ownership is recorded directly in the controller. Requests
+  # continue to update underneath a takeover, so ending it resolves current
+  # schedule, presence, media, and idle state instead of restoring a snapshot.
+  - id: display_takeover_begin
+    mode: restart
+    parameters:
+      takeover_kind: int
+    then:
+      - lambda: |-
+          id(espcontrol_app).display().begin_takeover(
+              static_cast<espcontrol::DisplayTakeoverKind>(takeover_kind));
+      - script.execute: display_mode_reconcile
+      - script.wait: display_mode_apply_transition
+
+  - id: display_takeover_end
+    mode: restart
+    parameters:
+      takeover_kind: int
+    then:
+      - lambda: |-
+          id(espcontrol_app).display().end_takeover(
+              static_cast<espcontrol::DisplayTakeoverKind>(takeover_kind));
+      - script.execute: display_mode_reconcile
+
   # Screensaver idle timer (restartable)
   - id: screensaver_idle_check
     mode: restart
@@ -158,11 +937,12 @@ script:
               if (screen_schedule_night_active(
                     id(screen_schedule_trigger).state,
                     id(schedule_enabled).state,
-                    id(presence_detected),
+                    id(schedule_presence_detected),
                     now.is_valid(),
                     now.is_valid() ? now.hour : 0,
                     (int) id(schedule_on_hour).state,
-                    (int) id(schedule_off_hour).state)) {
+                    (int) id(schedule_off_hour).state,
+                    id(screen_schedule_sensor_activation).current_option())) {
                 id(screen_schedule_check).execute();
                 return false;
               }
@@ -176,9 +956,11 @@ script:
             - if:
                 condition:
                   lambda: |-
-                    return id(cover_art_screensaver_active) ||
+                    return id(espcontrol_app).display().target_mode_is(
+                               espcontrol::DisplayMode::COVER_ART) ||
                            alarm_display_takeover_active() ||
-                           (id(media_player_sleep_prevention_enabled).state &&
+                           (id(cover_art_screensaver_enabled).state &&
+                            id(media_player_sleep_prevention_enabled).state &&
                             id(media_player_playing));
                 then:
                   - script.execute: screensaver_idle_check
@@ -197,54 +979,64 @@ script:
     then:
       - if:
           condition:
-            lambda: 'return id(cover_art_screensaver_active);'
+            lambda: |-
+              const std::string &state = id(cover_art_last_playback_state);
+              return id(espcontrol_app).display().target_mode_is(
+                         espcontrol::DisplayMode::COVER_ART) ||
+                     (id(cover_art_media_playing) &&
+                      state != "playing" && state != "buffering" && state != "paused");
           then:
             - script.execute: screensaver_idle_check
           else:
+            - lambda: |-
+                const auto &controller = id(espcontrol_app).display();
+                if (!controller.takeover_active(espcontrol::DisplayTakeoverKind::INTERACTIVE) &&
+                    !controller.takeover_active(espcontrol::DisplayTakeoverKind::CRITICAL)) {
+                  navigation_return_home(id(main_page)->obj);
+                }
             - if:
                 condition:
-                  lambda: 'return !id(display_takeover_suspended);'
+                  lambda: |-
+                    return id(cover_art_screensaver_enabled).state &&
+                           id(cover_art_media_playing) &&
+                           id(cover_art_attribute_conditions_match) &&
+                           !(id(cover_art_hide_external_input_enabled).state &&
+                             id(cover_art_external_input_active)) &&
+                           !id(cover_art_media_player_entity).state.empty();
                 then:
-                  - globals.set:
-                      id: screensaver_sensor_sleep_pending
-                      value: 'false'
-                  - lambda: |-
-                      if (!alarm_display_takeover_active()) {
-                        navigation_return_home(id(main_page)->obj);
-                      }
+                  - script.execute: show_cover_art_view
+                else:
                   - if:
                       condition:
-                        lambda: |-
-                          bool voice_active = ${voice_interaction_active_condition};
-                          return id(cover_art_screensaver_enabled).state &&
-                                 id(cover_art_media_playing) &&
-                                 !voice_active &&
-                                 id(cover_art_attribute_conditions_match) &&
-                                 !(id(cover_art_hide_external_input_enabled).state &&
-                                   id(cover_art_external_input_active)) &&
-                                 !id(cover_art_media_player_entity).state.empty();
+                        lambda: 'return id(screensaver_action_clock) || id(screensaver_action_sensor_value);'
                       then:
-                        - script.execute: show_cover_art_view
+                        - script.execute:
+                            id: display_mode_request_automatic
+                            target_mode: !lambda 'return static_cast<int>(espcontrol::DisplayMode::CLOCK);'
                       else:
+                        - script.execute: hide_cover_art_view
                         - if:
                             condition:
-                              lambda: 'return id(screensaver_action_clock);'
+                              lambda: 'return id(screensaver_action_dimmed);'
                             then:
-                              - globals.set:
-                                  id: display_asleep
-                                  value: 'true'
-                              - script.execute: show_clock_view
+                              - script.execute:
+                                  id: display_mode_request_automatic
+                                  target_mode: !lambda 'return static_cast<int>(espcontrol::DisplayMode::DIMMED);'
                             else:
-                              - script.execute: hide_cover_art_view
                               - if:
                                   condition:
-                                    lambda: 'return id(screensaver_action_dimmed);'
+                                    lambda: 'return id(screensaver_action_camera);'
                                   then:
-                                    - script.execute: show_dimmed_view
+                                    - script.execute:
+                                        id: display_mode_request_automatic
+                                        target_mode: !lambda 'return static_cast<int>(espcontrol::DisplayMode::CAMERA);'
                                   else:
-                                    - script.execute: screensaver_sleep_display_off
-                else:
-                  - lambda: 'ESP_LOGD("screensaver", "Skipping automatic sleep while image modal is active");'
+                                    - script.execute:
+                                        id: display_mode_request_automatic
+                                        target_mode: !lambda 'return static_cast<int>(espcontrol::DisplayMode::DISPLAY_OFF);'
+            - globals.set:
+                id: screensaver_sensor_sleep_pending
+                value: 'false'
 
   # Sensor mode honours the same clock/display-off setting as timer mode.
   - id: screensaver_sleep_sensor
@@ -256,305 +1048,361 @@ script:
           value: 'true'
       - script.execute: screensaver_sleep_timer
 
-  # Presence sensor mode is lower priority than the screen schedule. This keeps
-  # motion/presence from waking the panel during scheduled off or clock hours.
+  # Screensaver presence remains independent from the Night Schedule sensor.
   - id: screensaver_presence_wake
     mode: restart
     then:
-      - if:
-          condition:
-            lambda: 'return screen_schedule_sensor_trigger(id(screen_schedule_trigger).state);'
-          then:
-            - script.execute: screen_schedule_check
-      - if:
-          condition:
-            lambda: |-
-              if (id(screensaver_mode).state != "sensor") return false;
-              if (!id(schedule_enabled).state) return true;
-              auto now = panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now());
-              if (screen_schedule_waiting_for_time(
-                    id(screen_schedule_trigger).state,
-                    id(schedule_enabled).state,
-                    now.is_valid()) ||
-                  screen_schedule_night_active(
-                    id(screen_schedule_trigger).state,
-                    id(schedule_enabled).state,
-                    id(presence_detected),
-                    now.is_valid(),
-                    now.is_valid() ? now.hour : 0,
-                    (int) id(schedule_on_hour).state,
-                    (int) id(schedule_off_hour).state)) {
-                id(screen_schedule_check).execute();
-                return false;
-              }
-              return true;
-          then:
-            - if:
-                condition:
-                  lambda: |-
-                    if (!id(schedule_enabled).state) return true;
-                    auto now = panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now());
-                    if (screen_schedule_normal_active(
-                          id(screen_schedule_trigger).state,
-                          id(schedule_enabled).state,
-                          id(presence_detected),
-                          now.is_valid(),
-                          now.is_valid() ? now.hour : 0,
-                          (int) id(schedule_on_hour).state,
-                          (int) id(schedule_off_hour).state)) return true;
-                    return id(schedule_mode_always_on);
-                then:
-                  - script.execute: screensaver_wake
-                else:
-                  - script.execute: screen_schedule_check
+      - script.execute: screensaver_presence_update
 
   - id: screensaver_presence_sleep
     mode: restart
     then:
-      - if:
-          condition:
-            lambda: 'return screen_schedule_sensor_trigger(id(screen_schedule_trigger).state);'
-          then:
-            - script.execute: screen_schedule_check
+      - script.execute: screensaver_presence_update
+
+  # Home Assistant state callbacks can run while LVGL and display transition
+  # actions are still unwinding. Defer the policy decision to the next loop
+  # pass, then read the latest presence value so rapid state changes coalesce.
+  - id: screensaver_presence_update
+    mode: restart
+    then:
+      - delay: 1ms
       - if:
           condition:
             lambda: 'return id(screensaver_mode).state == "sensor";'
           then:
+            - lambda: |-
+                ESP_LOGD("display_mode", "Deferred presence update: detected=%s",
+                         id(presence_detected) ? "true" : "false");
             - if:
                 condition:
-                  lambda: |-
-                    if (!id(schedule_enabled).state) return false;
-                    auto now = panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now());
-                    return screen_schedule_waiting_for_time(
-                             id(screen_schedule_trigger).state,
-                             id(schedule_enabled).state,
-                             now.is_valid()) ||
-                           screen_schedule_night_active(
-                             id(screen_schedule_trigger).state,
-                             id(schedule_enabled).state,
-                             id(presence_detected),
-                             now.is_valid(),
-                             now.is_valid() ? now.hour : 0,
-                             (int) id(schedule_on_hour).state,
-                             (int) id(schedule_off_hour).state);
+                  lambda: 'return id(presence_detected);'
                 then:
-                  - script.execute: screen_schedule_check
+                  - globals.set: { id: screensaver_sensor_sleep_pending, value: 'false' }
+                  - if:
+                      condition:
+                        lambda: |-
+                          return espcontrol::presence_can_wake_display(
+                              id(espcontrol_app).display().resolve());
+                      then:
+                        - script.execute: screensaver_wake
+                      else:
+                        # Presence must clear a sleep request recorded while the
+                        # room was empty, even when another mode remains visible.
+                        - script.execute: display_mode_clear_automatic
                 else:
                   - script.execute: screensaver_sleep_sensor
 
   - id: screensaver_sleep_display_off
     mode: restart
     then:
-      - globals.set:
-          id: screen_schedule_asleep
-          value: 'false'
-      - script.execute: backlight_sleep_display_off
+      - script.execute: display_mode_reconcile
 
   - id: backlight_force_display_off
     mode: restart
     then:
       - if:
           condition:
-            lambda: 'return !id(display_takeover_suspended);'
+            lambda: |-
+              // Fade samples update current_values without publishing. The
+              // final sample can already be OFF while Home Assistant still
+              // sees ON, so finalize both the physical and reported state.
+              return id(display_backlight).current_values.is_on() ||
+                     id(display_backlight).remote_values.is_on();
           then:
-            - if:
-                condition:
-                  light.is_on: display_backlight
-                then:
-                  - light.turn_off:
-                      id: display_backlight
-                      transition_length: 0s
-            - output.turn_off: gpio_backlight_pwm
-            - lambda: 'id(gpio_backlight_pwm).turn_off();'
-          else:
-            - lambda: 'ESP_LOGD("backlight", "Skipping force display-off while image modal is active");'
+            - light.turn_off:
+                id: display_backlight
+                transition_length: 0s
+      - output.turn_off: gpio_backlight_pwm
+      - lambda: 'id(gpio_backlight_pwm).turn_off();'
 
   - id: backlight_pause_display_off
     mode: restart
+    parameters:
+      generation: int
     then:
       - if:
           condition:
-            lambda: 'return id(display_takeover_suspended);'
+            lambda: |-
+              #ifdef ESPCONTROL_KEEP_LVGL_ACTIVE_ON_DISPLAY_OFF
+              return false;
+              #else
+              return true;
+              #endif
           then:
-            - lambda: 'ESP_LOGD("backlight", "Skipping LVGL pause while image modal is active");'
-          else:
+            - script.execute: backlight_force_display_off
+            - delay: 100ms
+            - lambda: |-
+                if (!id(espcontrol_app).display().transition_is_current(
+                      static_cast<uint32_t>(generation), espcontrol::DisplayMode::DISPLAY_OFF)) {
+                  id(backlight_pause_display_off).stop();
+                }
             - if:
                 condition:
                   lambda: |-
-                    #ifdef ESPCONTROL_KEEP_LVGL_ACTIVE_ON_DISPLAY_OFF
-                    return false;
-                    #else
+                    #ifdef ESPCONTROL_UI_PROFILE_GUITION_ESP32_S3_4848S040
+                    // Snow bypasses the LVGL draw hooks, so each invisible
+                    // block waits for RGB scanout and can delay touch polling.
                     return true;
+                    #else
+                    #ifdef USE_ESP32_VARIANT_ESP32P4
+                    // Snow writes over the retained DSI dashboard.
+                    if (espcontrol::p4_dashboard_wake().rotation >= 0) return true;
+                    #endif
+                    return id(screen_rotation_select).current_option() == "90" ||
+                           id(screen_rotation_select).current_option() == "270";
                     #endif
                 then:
-                  - script.execute: backlight_force_display_off
-                  - delay: 100ms
-                  - if:
-                      condition:
-                        lambda: |-
-                          return id(screen_rotation_select).current_option() == "90" ||
-                                 id(screen_rotation_select).current_option() == "270";
-                      then:
-                        - lvgl.pause:
-                      else:
-                        - lvgl.pause:
-                            show_snow: true
-                  - script.execute: backlight_force_display_off
+                  - lambda: |-
+                      #ifdef ESPCONTROL_UI_PROFILE_GUITION_ESP32_S3_4848S040
+                      if (id(clock_bar_enabled).state &&
+                          id(s3_retained_dashboard_rotation) == static_cast<int>(id(main_lvgl).get_rotation())) {
+                        // Commit the complete dashboard to scanout while the backlight is dark.
+                        id(clock_bar_apply).execute();
+                        lv_refr_now(nullptr);
+                      }
+                      #endif
+                  - lvgl.pause:
                 else:
-                  - lambda: 'ESP_LOGD("backlight", "Keeping LVGL active during display-off so touch can wake the screen");'
+                  - lvgl.pause:
+                      show_snow: true
+            - script.execute: backlight_force_display_off
+          else:
+            - lambda: 'ESP_LOGD("backlight", "Keeping LVGL active during display-off so touch can wake the screen");'
 
   - id: backlight_fade_current_ui_to_black
     mode: restart
+    parameters:
+      generation: int
+      target_mode: int
     then:
       - lambda: |-
-          float brightness = 1.0f;
+          if (!id(espcontrol_app).display().transition_is_current(
+                static_cast<uint32_t>(generation), static_cast<espcontrol::DisplayMode>(target_mode))) {
+            id(backlight_fade_current_ui_to_black).stop();
+            return;
+          }
+          float brightness = 0.0f;
           id(display_backlight).current_values_as_brightness(&brightness);
-          if (brightness <= 0.01f) brightness = id(display_backlight).remote_values.get_brightness();
-          if (brightness <= 0.01f) brightness = 1.0f;
-          id(screensaver_fade_start_level) = brightness;
-      - output.set_level:
-          id: gpio_backlight_pwm
-          level: !lambda 'return id(screensaver_fade_start_level) * 0.85f;'
+          id(screensaver_fade_out).start(
+              brightness, 0.0f, millis(), espcontrol::DISPLAY_OFF_FADE_OUT_MS);
+      - while:
+          condition:
+            lambda: |-
+              return id(espcontrol_app).display().transition_is_current(
+                  static_cast<uint32_t>(generation), static_cast<espcontrol::DisplayMode>(target_mode)) &&
+                  !id(screensaver_fade_out).finished(millis());
+          then:
+            - lambda: |-
+                espcontrol::apply_backlight_fade_level(
+                    id(display_backlight),
+                    id(screensaver_fade_out).level(millis()));
+            - delay: !lambda 'return espcontrol::BACKLIGHT_FADE_SAMPLE_MS;'
+      - lambda: |-
+          if (id(espcontrol_app).display().transition_is_current(
+                static_cast<uint32_t>(generation), static_cast<espcontrol::DisplayMode>(target_mode))) {
+            espcontrol::apply_backlight_fade_level(
+                id(display_backlight), 0.0f);
+          }
+
+  - id: display_mode_effect_off
+    mode: restart
+    parameters:
+      generation: int
+    then:
+      - lambda: |-
+          const auto transition = id(espcontrol_app).display().resolve();
+          const bool immediate = transition.winning_source.has_value() &&
+              (*transition.winning_source == espcontrol::DisplayRequestSource::BOOT_GUARD ||
+               *transition.winning_source == espcontrol::DisplayRequestSource::SCREEN_SCHEDULE ||
+               *transition.winning_source == espcontrol::DisplayRequestSource::MANUAL_SLEEP);
+          if (immediate) backlight_close_modals_for_display_takeover();
+      - lambda: |-
+          if (!id(espcontrol_app).display().transition_is_current(
+                static_cast<uint32_t>(generation), espcontrol::DisplayMode::DISPLAY_OFF)) {
+            id(display_mode_effect_off).stop();
+          }
+      - script.stop: screensaver_idle_check
+      - script.stop: home_screen_idle_check
+      - script.stop: cover_art_delay_timer
+      - if:
+          condition:
+            lambda: |-
+              #ifdef USE_ESP32_VARIANT_ESP32P4
+              if (espcontrol::p4_dashboard_wake().rotation >= 0) return false;
+              #endif
+              return true;
+          then:
+            - lvgl.resume:
+            - script.execute: clock_bar_hide
+            - script.wait: clock_bar_hide
+      - lambda: |-
+          if (!id(espcontrol_app).display().transition_is_current(
+                static_cast<uint32_t>(generation), espcontrol::DisplayMode::DISPLAY_OFF)) {
+            id(display_mode_effect_off).stop();
+          }
+          const auto transition = id(espcontrol_app).display().resolve();
+          const bool automatic = transition.winning_source.has_value() &&
+              (*transition.winning_source == espcontrol::DisplayRequestSource::IDLE_TIMER ||
+               *transition.winning_source == espcontrol::DisplayRequestSource::PRESENCE_SENSOR);
+          if (automatic) {
+            id(backlight_fade_current_ui_to_black).execute(
+                generation, static_cast<int>(espcontrol::DisplayMode::DISPLAY_OFF));
+          } else {
+            id(backlight_force_display_off).execute();
+          }
+      - script.wait: backlight_fade_current_ui_to_black
+      - lambda: |-
+          if (!id(espcontrol_app).display().transition_is_current(
+                static_cast<uint32_t>(generation), espcontrol::DisplayMode::DISPLAY_OFF)) {
+            id(display_mode_effect_off).stop();
+          }
+      - script.execute: hide_clock_view
+      - lvgl.widget.hide: dim_screensaver_touch_guard
+      - if:
+          condition:
+            lambda: |-
+              #ifdef ESPCONTROL_UI_PROFILE_GUITION_ESP32_S3_4848S040
+              const auto transition = id(espcontrol_app).display().resolve();
+              const bool automatic = transition.winning_source == espcontrol::DisplayRequestSource::IDLE_TIMER ||
+                                     transition.winning_source == espcontrol::DisplayRequestSource::PRESENCE_SENSOR;
+              id(s3_retained_dashboard_rotation) = -1;
+              // Leave the dashboard in scanout behind the dark backlight.
+              if (automatic && transition.previous_mode == espcontrol::DisplayMode::ACTIVE &&
+                  lv_scr_act() == id(main_page)->obj && !id(my_display).is_failed() &&
+                  !espcontrol::screensaver_pin().enabled() && !espcontrol::screensaver_pin().locked()) {
+                id(s3_retained_dashboard_rotation) = static_cast<int>(id(main_lvgl).get_rotation());
+                return false;
+              }
+              #elif defined(USE_ESP32_VARIANT_ESP32P4)
+              auto &dashboard = espcontrol::p4_dashboard_wake();
+              if (dashboard.matches(static_cast<int>(id(main_lvgl).get_rotation())) &&
+                  lv_scr_act() == id(main_page)->obj && !id(my_display).is_failed() &&
+                  !espcontrol::screensaver_pin().enabled() && !espcontrol::screensaver_pin().locked()) {
+                return false;
+              }
+              dashboard.rotation = -1;
+              #endif
+              return true;
+          then:
+            - lvgl.page.show: screen_off_page
+            - script.execute: clock_bar_hide
       - delay: 50ms
-      - output.set_level:
-          id: gpio_backlight_pwm
-          level: !lambda 'return id(screensaver_fade_start_level) * 0.70f;'
-      - delay: 50ms
-      - output.set_level:
-          id: gpio_backlight_pwm
-          level: !lambda 'return id(screensaver_fade_start_level) * 0.55f;'
-      - delay: 50ms
-      - output.set_level:
-          id: gpio_backlight_pwm
-          level: !lambda 'return id(screensaver_fade_start_level) * 0.40f;'
-      - delay: 50ms
-      - output.set_level:
-          id: gpio_backlight_pwm
-          level: !lambda 'return id(screensaver_fade_start_level) * 0.25f;'
-      - delay: 50ms
-      - output.set_level:
-          id: gpio_backlight_pwm
-          level: !lambda 'return id(screensaver_fade_start_level) * 0.12f;'
-      - delay: 50ms
-      - output.set_level:
-          id: gpio_backlight_pwm
-          level: !lambda 'return id(screensaver_fade_start_level) * 0.04f;'
-      - delay: 50ms
-      - output.set_level:
-          id: gpio_backlight_pwm
-          level: 0%
-      - delay: 50ms
+      - lambda: |-
+          if (!id(espcontrol_app).display().transition_is_current(
+                static_cast<uint32_t>(generation), espcontrol::DisplayMode::DISPLAY_OFF)) {
+            id(display_mode_effect_off).stop();
+          }
+      - script.execute: backlight_force_display_off
+      - script.execute:
+          id: backlight_pause_display_off
+          generation: !lambda 'return generation;'
 
   - id: backlight_sleep_display_off
     mode: restart
     then:
-      - if:
-          condition:
-            lambda: 'return !id(display_takeover_suspended);'
-          then:
-            - globals.set:
-                id: display_asleep
-                value: 'true'
-            - globals.set:
-                id: screensaver_display_off_active
-                value: 'true'
-            - globals.set:
-                id: screensaver_dimmed_active
-                value: 'false'
-            - globals.set:
-                id: cover_art_screensaver_active
-                value: 'false'
-            - lvgl.resume:
-            - script.execute: clock_bar_hide
-            - script.wait: clock_bar_hide
-            - script.execute: backlight_fade_current_ui_to_black
-            - script.wait: backlight_fade_current_ui_to_black
-            - script.execute: hide_clock_view
-            - script.execute: hide_cover_art_view
-            - lvgl.widget.hide: dim_screensaver_touch_guard
-            - lvgl.page.show: screen_off_page
-            - script.execute: clock_bar_hide
-            - delay: 50ms
-            - script.execute: backlight_force_display_off
-            - script.execute: backlight_pause_display_off
-          else:
-            - lambda: 'ESP_LOGD("backlight", "Skipping automatic display-off while image modal is active");'
+      - script.execute: display_mode_reconcile
 
   - id: backlight_schedule_display_off
     mode: restart
     then:
-      - if:
-          condition:
-            lambda: 'return !alarm_display_takeover_active() && (!id(display_takeover_suspended) || id(screen_schedule_asleep));'
-          then:
-            - lambda: 'backlight_close_modals_for_display_takeover();'
-            - script.execute: backlight_force_display_off
-            - lvgl.resume:
-            - script.execute: clock_bar_hide
-            - script.wait: clock_bar_hide
-            - script.stop: cover_art_delay_timer
-            - script.execute: hide_cover_art_view
-            - script.execute: hide_clock_view
-            - globals.set:
-                id: screensaver_dimmed_active
-                value: 'false'
-            - lvgl.widget.hide: dim_screensaver_touch_guard
-            - lvgl.page.show: screen_off_page
-            - script.execute: clock_bar_hide
-            - delay: 50ms
-            - script.execute: backlight_force_display_off
-            - script.execute: backlight_pause_display_off
-          else:
-            - lambda: 'ESP_LOGD("backlight", "Skipping non-scheduled display-off while image modal is active");'
+      - script.execute: display_mode_reconcile
 
-  # Touchscreen long-press sleep. This is stronger than the automatic schedule;
-  # the next tap wakes it.
-  - id: screen_schedule_manual_sleep
+  # Ignore restored OFF state during setup and internal transitions that already
+  # target DISPLAY_OFF. During a temporary wake, OFF hands the display back to
+  # the night schedule. Other deliberate OFF commands request manual sleep.
+  - id: display_backlight_handle_off
     mode: restart
     then:
-      - lambda: 'backlight_close_modals_for_display_takeover();'
-      - script.stop: screensaver_idle_check
-      - globals.set:
-          id: display_asleep
-          value: 'true'
-      - globals.set:
-          id: screensaver_display_off_active
-          value: 'true'
-      - globals.set:
-          id: screen_schedule_asleep
-          value: 'false'
-      - globals.set:
-          id: backlight_manual_off
-          value: 'true'
-      - globals.set:
-          id: manual_wake_ms
-          value: '0'
-      - script.execute: backlight_schedule_display_off
-
-  # Setup screen burn-in protection
-  - id: setup_screen_dim
-    mode: restart
-    then:
-      - delay: 120s
       - if:
           condition:
             lambda: |-
-              return (id(screen_schedule_asleep) &&
-                      !id(schedule_mode_clock)) ||
-                     screen_schedule_waiting_for_time(
-                       id(screen_schedule_trigger).state,
-                       id(schedule_enabled).state,
-                       panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now()).is_valid());
+              return App.is_setup_complete() &&
+                     !id(espcontrol_app).display().target_mode_is(
+                  espcontrol::DisplayMode::DISPLAY_OFF);
           then:
-            - script.execute: backlight_force_display_off
-          else:
-            - globals.set:
-                id: display_asleep
-                value: 'true'
-            - light.turn_on:
-                id: display_backlight
-                brightness: 50%
-                transition_length: 2s
+            - if:
+                condition:
+                  lambda: |-
+                    if (id(manual_wake_ms) == 0 || !id(espcontrol_app).display().target_source_is(
+                            espcontrol::DisplayRequestSource::USER_WAKE)) return false;
+                    auto now = panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now());
+                    return screen_schedule_night_active(
+                        id(screen_schedule_trigger).state, id(schedule_enabled).state,
+                        id(schedule_presence_detected), now.is_valid(),
+                        now.is_valid() ? now.hour : 0,
+                        (int) id(schedule_on_hour).state, (int) id(schedule_off_hour).state,
+                        id(screen_schedule_sensor_activation).current_option());
+                then:
+                  - globals.set: { id: manual_wake_ms, value: '0' }
+                  - script.stop: screen_schedule_wake_timeout_check
+                  - script.execute: display_mode_reconcile
+                else:
+                  - script.execute: screen_schedule_manual_sleep
+
+  # A local card forces the selected action even with timers disabled, presence
+  # detected, or media playing. MANUAL_SLEEP is cleared by the usual wake path.
+  - id: force_screensaver
+    mode: restart
+    then:
+      - script.stop: screensaver_idle_check
+      - lambda: |-
+          const auto mode = (id(screensaver_action_clock) || id(screensaver_action_sensor_value)) ? espcontrol::DisplayMode::CLOCK
+              : id(screensaver_action_dimmed) ? espcontrol::DisplayMode::DIMMED
+              : id(screensaver_action_camera) ? espcontrol::DisplayMode::CAMERA
+              : espcontrol::DisplayMode::DISPLAY_OFF;
+          id(screen_schedule_observe_timed_window).execute(false);
+          id(espcontrol_app).display().request(
+              espcontrol::DisplayRequestSource::MANUAL_SLEEP, mode);
+      - script.execute: display_mode_reconcile
+
+  # A direct backlight-off command requests manual sleep outside the night schedule.
+  - id: screen_schedule_manual_sleep
+    mode: restart
+    then:
+      - script.stop: screensaver_idle_check
+      - globals.set:
+          id: manual_wake_ms
+          value: '0'
+      - lambda: |-
+          id(screen_schedule_observe_timed_window).execute(false);
+          id(espcontrol_app).display().request(
+              espcontrol::DisplayRequestSource::MANUAL_SLEEP,
+              espcontrol::DisplayMode::DISPLAY_OFF);
+      - script.execute: display_mode_reconcile
+
+  # Setup screen burn-in protection
+  - id: setup_screen_dim_cancel
+    mode: restart
+    then:
+      - script.stop: setup_screen_dim
+      - script.execute: display_mode_clear_setup_dimmed
+
+  - id: setup_screen_dim
+    mode: restart
+    then:
+      - script.execute: display_mode_clear_setup_dimmed
+      - if:
+          condition:
+            lambda: |-
+              return !id(connectivity_setup_display_active) && !id(ha_connection_warning_active) &&
+                     espcontrol::application_grid_configured(!id(button_order).state.empty());
+          then:
+            - delay: 120s
+            - if:
+                condition:
+                  lambda: |-
+                    return (id(espcontrol_app).display().target_source_is(
+                                espcontrol::DisplayRequestSource::SCREEN_SCHEDULE) &&
+                            id(espcontrol_app).display().target_mode_is(
+                                espcontrol::DisplayMode::DISPLAY_OFF)) ||
+                           screen_schedule_waiting_for_time(
+                             id(screen_schedule_trigger).state,
+                             id(schedule_enabled).state,
+                             panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now()).is_valid());
+                then:
+                  - script.execute: display_mode_reconcile
+                else:
+                  - script.execute: display_mode_request_setup_dimmed
 
   # Home screen return timer (restartable)
   - id: home_screen_idle_check
@@ -564,14 +1412,18 @@ script:
           condition:
             lambda: |-
               float val = id(home_screen_timeout).state;
-              return !std::isnan(val) && val > 0;
+              return !id(connectivity_setup_display_active) && !id(ha_connection_warning_active) &&
+                     espcontrol::application_grid_configured(!id(button_order).state.empty()) &&
+                     !std::isnan(val) && val > 0;
           then:
             - delay: !lambda |-
                 float val = id(home_screen_timeout).state;
                 if (std::isnan(val) || val <= 0) val = 60;
                 return (int)(val * 1000);
             - lambda: |-
-                if (!alarm_display_takeover_active()) {
+                if (!id(connectivity_setup_display_active) && !id(ha_connection_warning_active) &&
+                    espcontrol::application_grid_configured(!id(button_order).state.empty()) &&
+                    !alarm_display_takeover_active()) {
                   navigation_return_home(id(main_page)->obj);
                 }
 
@@ -582,7 +1434,9 @@ script:
           condition:
             lambda: |-
               float val = id(home_screen_timeout).state;
-              if (std::isnan(val) || val <= 0) return false;
+              if (id(connectivity_setup_display_active) || id(ha_connection_warning_active) ||
+                  id(button_order).state.empty() ||
+                  std::isnan(val) || val <= 0) return false;
               return lv_disp_get_inactive_time(NULL) >= (uint32_t)(val * 1000);
           then:
             - lambda: |-
@@ -592,51 +1446,53 @@ script:
           else:
             - script.execute: home_screen_idle_check
 
-  - id: display_takeover_resume_restore
-    mode: restart
-    then:
-      - if:
-          condition:
-            lambda: |-
-              return id(screensaver_sensor_sleep_pending) &&
-                     id(screensaver_mode).state == "sensor" &&
-                     !id(presence_detected);
-          then:
-            - script.execute: screensaver_sleep_sensor
-          else:
-            - if:
-                condition:
-                  lambda: |-
-                    auto now = panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now());
-                    return id(cover_art_screensaver_enabled).state &&
-                           id(cover_art_media_playing) &&
-                           !id(cover_art_media_player_entity).state.empty() &&
-                           !screen_schedule_blocks_cover_art(
-                             id(screen_schedule_trigger).state,
-                             id(schedule_enabled).state,
-                             id(presence_detected),
-                             now.is_valid(),
-                             now.is_valid() ? now.hour : 0,
-                             (int) id(schedule_on_hour).state,
-                             (int) id(schedule_off_hour).state) &&
-                           (id(cover_art_screensaver_active) ||
-                            id(media_player_sleep_prevention_enabled).state ||
-                            id(display_asleep) ||
-                            id(screen_schedule_asleep) ||
-                            id(screensaver_display_off_active) ||
-                            id(screensaver_dimmed_active) ||
-                            id(is_clock_showing));
-                then:
-                  - script.execute: show_cover_art_view
-                else:
-                  - script.execute: home_screen_idle_restore
-                  - script.execute: screen_schedule_check
-                  - script.execute: screensaver_idle_check
-
   # Wake from screensaver
   - id: screensaver_wake
-    mode: restart
+    # A held or noisy touch can emit another event before the restore delays
+    # below finish. Do not restart midway through that restore, otherwise the
+    # clock overlay can remain visible indefinitely.
+    mode: single
     then:
+      - lambda: |-
+          auto &controller = id(espcontrol_app).display();
+          const bool clock_visible =
+              !espcontrol::lvgl_flags::is_set<LV_OBJ_FLAG_HIDDEN>(id(clock_screensaver));
+          const bool unfinished =
+              controller.has_transition_in_progress() ||
+              controller.presentation_incomplete();
+          id(screensaver_wake_restore_pending) =
+              unfinished || clock_visible ||
+              !controller.target_mode_is(espcontrol::DisplayMode::ACTIVE) ||
+              !controller.current_mode_is(espcontrol::DisplayMode::ACTIVE);
+          id(screensaver_wake_touch_guard_skip_once) =
+              controller.target_mode_is(espcontrol::DisplayMode::COVER_ART) ||
+              controller.target_mode_is(espcontrol::DisplayMode::DISPLAY_OFF);
+          ESP_LOGD("display_mode",
+                   "Wake requested: unfinished=%s clock_visible=%s cleanup=%s",
+                   unfinished ? "true" : "false",
+                   clock_visible ? "true" : "false",
+                   id(screensaver_wake_restore_pending) ? "true" : "false");
+          if (controller.has_transition_in_progress()) {
+            const auto *cancelled = controller.in_flight_transition();
+            if (cancelled != nullptr) {
+              ESP_LOGD("display_mode",
+                       "Wake cancelling generation %u: %s -> %s (source=%s)",
+                       static_cast<unsigned>(cancelled->generation),
+                       espcontrol::display_mode_name(cancelled->previous_mode),
+                       espcontrol::display_mode_name(cancelled->target_mode),
+                       espcontrol::display_request_source_name(cancelled->winning_source));
+            }
+            controller.cancel_transition();
+          }
+          if (id(screensaver_wake_restore_pending)) {
+            controller.require_presentation_cleanup();
+          }
+      - script.stop: display_mode_apply_transition
+      - script.stop: cover_art_hide_effect
+      - script.stop: display_mode_effect_active
+      - script.stop: display_mode_effect_setup_dimmed
+      - script.stop: display_mode_effect_off
+      - script.stop: display_mode_effect_cover_art
       - script.stop: screen_schedule_sleep
       - script.stop: backlight_fade_current_ui_to_black
       - script.stop: backlight_sleep_display_off
@@ -651,20 +1507,48 @@ script:
       - script.stop: show_dimmed_view
       - script.stop: screensaver_dimmed_refresh_brightness
       - script.stop: show_cover_art_view
+      - script.stop: camera_screensaver_request_image
       - script.stop: cover_art_delay_timer
       - script.stop: cover_art_show_track_overlay
       - lambda: |-
-          id(backlight_manual_off) = false;
+          id(screensaver_wake_restore_pending) =
+              !id(espcontrol_app).display().target_mode_is(
+                  espcontrol::DisplayMode::ACTIVE);
+          id(screensaver_wake_touch_guard_skip_once) =
+              id(espcontrol_app).display().target_mode_is(
+                  espcontrol::DisplayMode::COVER_ART) ||
+              id(espcontrol_app).display().target_mode_is(
+                  espcontrol::DisplayMode::CAMERA) ||
+              id(espcontrol_app).display().target_mode_is(
+                  espcontrol::DisplayMode::DISPLAY_OFF);
+      - if:
+          condition:
+            lambda: 'return id(screensaver_wake_touch_guard_skip_once);'
+          then:
+            - globals.set:
+                id: screensaver_wake_touch_guard_active
+                value: 'true'
+            - lambda: 'screensaver_fill_screen(id(screensaver_wake_touch_guard));'
+            - lvgl.widget.show: screensaver_wake_touch_guard
+            - lambda: 'lv_obj_move_foreground(id(screensaver_wake_touch_guard));'
+            - script.execute: screensaver_wake_touch_block
+      - lambda: |-
+          id(espcontrol_app).display().clear(espcontrol::DisplayRequestSource::IDLE_TIMER);
+          id(espcontrol_app).display().clear(espcontrol::DisplayRequestSource::PRESENCE_SENSOR);
+          id(espcontrol_app).display().clear(espcontrol::DisplayRequestSource::SETUP_TIMEOUT);
+          id(espcontrol_app).display().clear(
+              espcontrol::DisplayRequestSource::MANUAL_SLEEP);
           if (id(schedule_enabled).state) {
             auto now = panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now());
             bool schedule_night = screen_schedule_night_active(
               id(screen_schedule_trigger).state,
               id(schedule_enabled).state,
-              id(presence_detected),
+              id(schedule_presence_detected),
               now.is_valid(),
               now.is_valid() ? now.hour : 0,
               (int) id(schedule_on_hour).state,
-              (int) id(schedule_off_hour).state);
+              (int) id(schedule_off_hour).state,
+              id(screen_schedule_sensor_activation).current_option());
             id(manual_wake_ms) =
               (schedule_night && !id(schedule_mode_always_on)) ? millis() : 0;
           }
@@ -677,106 +1561,95 @@ script:
             - script.stop: screen_schedule_wake_timeout_check
       - if:
           condition:
-            lambda: 'return id(cover_art_screensaver_active);'
-          then:
-            - globals.set:
-                id: screensaver_wake_touch_guard_skip_once
-                value: 'true'
-            - globals.set:
-                id: screensaver_wake_touch_guard_active
-                value: 'true'
-            - lvgl.widget.show: cover_art_wake_touch_guard
-            - lambda: 'lv_obj_move_foreground(id(cover_art_wake_touch_guard));'
-            - script.execute: cover_art_wake_touch_block
-      - if:
-          condition:
-            lambda: 'return id(display_asleep) || id(screen_schedule_asleep) || id(screensaver_display_off_active) || id(screensaver_dimmed_active) || id(cover_art_screensaver_active);'
+            lambda: |-
+              const bool restore_pending = id(screensaver_wake_restore_pending);
+              id(screensaver_wake_restore_pending) = false;
+              return restore_pending ||
+                  !id(espcontrol_app).display().current_mode_is(
+                      espcontrol::DisplayMode::ACTIVE);
           then:
             - script.stop: screensaver_idle_check
             - if:
                 condition:
                   lambda: |-
-                    bool keep_cover_art_guard =
-                        id(cover_art_screensaver_active) &&
-                        id(screensaver_wake_touch_guard_skip_once);
+                    bool keep_wake_guard = id(screensaver_wake_touch_guard_skip_once);
                     id(screensaver_wake_touch_guard_skip_once) = false;
-                    return keep_cover_art_guard;
+                    return keep_wake_guard;
                 then:
-                  - lambda: 'ESP_LOGD("screensaver", "Keeping cover art wake guard until touch release");'
+                  - lambda: 'ESP_LOGD("screensaver", "Keeping wake guard until touch release");'
                 else:
                   - script.stop: screensaver_wake_touch_guard_clear
                   - globals.set:
                       id: screensaver_wake_touch_guard_active
                       value: 'false'
-            - if:
-                condition:
-                  lambda: 'return id(screensaver_display_off_active);'
-                then:
-                  - script.execute: backlight_force_display_off
-                  - script.wait: backlight_force_display_off
-            - globals.set:
-                id: screensaver_display_off_active
-                value: 'false'
-            - globals.set:
-                id: screensaver_dimmed_active
-                value: 'false'
-            - globals.set:
-                id: cover_art_screensaver_active
-                value: 'false'
-            - globals.set:
-                id: screen_schedule_asleep
-                value: 'false'
             - globals.set:
                 id: backlight_force_next_write
                 value: 'true'
-            - lvgl.resume:
-            - lvgl.widget.hide: dim_screensaver_touch_guard
-            - script.execute: hide_cover_art_view
-            - if:
-                condition:
-                  lambda: 'return id(is_clock_showing);'
-                then:
-                  - globals.set:
-                      id: display_asleep
-                      value: 'false'
-                  - script.execute: clock_bar_apply
-                  - if:
-                      condition:
-                        lambda: 'return lv_scr_act() == id(screen_off_page)->obj;'
-                      then:
-                        - script.execute: navigate_after_api
-                  - script.execute: backlight_apply_brightness
-                  - delay: 300ms
-                  - script.execute: hide_clock_view
-                else:
-                  - script.execute: hide_clock_view
-                  - delay: 100ms
-                  - if:
-                      condition:
-                        lambda: 'return lv_scr_act() == id(screen_off_page)->obj;'
-                      then:
-                        - script.execute: navigate_after_api
-                  - delay: 50ms
-                  - globals.set:
-                      id: display_asleep
-                      value: 'false'
-                  - script.execute: clock_bar_apply
-                  - script.execute: backlight_apply_brightness
+            - script.execute: display_mode_clear_cover_art
+            - script.wait: display_mode_clear_cover_art
       - script.execute: screensaver_idle_check
       - script.execute: home_screen_idle_check
       - if:
           condition:
             lambda: |-
-              const bool cover_art_touch_pause_active =
+              const bool cover_art_touch_return_pending =
                 id(cover_art_manual_pause_until_ms) != 0 &&
                 (int32_t)(id(cover_art_manual_pause_until_ms) - millis()) > 0;
+              float show_after_seconds = id(cover_art_delay).state;
+              if (std::isnan(show_after_seconds)) show_after_seconds = 10.0f;
+              if (show_after_seconds < 3.0f) show_after_seconds = 3.0f;
+              const bool cover_art_disabled_mode_delay =
+                id(screensaver_mode).state != "timer" &&
+                id(screensaver_mode).state != "sensor" &&
+                show_after_seconds > 0.0f;
               return (id(media_player_sleep_prevention_enabled).state ||
-                      cover_art_touch_pause_active) &&
+                      cover_art_touch_return_pending ||
+                      cover_art_disabled_mode_delay) &&
                      id(cover_art_media_playing) &&
                      id(cover_art_screensaver_enabled).state &&
                      !alarm_display_takeover_active();
           then:
-            - script.execute: cover_art_delay_timer
+            - script.execute: cover_art_start_delay
+
+  - id: screensaver_wake_touch_block
+    mode: restart
+    then:
+      - globals.set:
+          id: screensaver_wake_touch_guard_active
+          value: 'true'
+      - lambda: 'screensaver_fill_screen(id(screensaver_wake_touch_guard));'
+      - lvgl.widget.show: screensaver_wake_touch_guard
+      - lambda: 'lv_obj_move_foreground(id(screensaver_wake_touch_guard));'
+      - wait_until:
+          condition:
+            lambda: |-
+              lv_indev_t *indev = nullptr;
+              while ((indev = lv_indev_get_next(indev)) != nullptr) {
+                if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER &&
+                    lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) {
+                  return true;
+                }
+              }
+              return false;
+          timeout: 150ms
+      - wait_until:
+          condition:
+            lambda: |-
+              lv_indev_t *indev = nullptr;
+              while ((indev = lv_indev_get_next(indev)) != nullptr) {
+                if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER &&
+                    lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) {
+                  return false;
+                }
+              }
+              return true;
+          timeout: 2s
+      - delay: 250ms
+      - script.stop: screensaver_wake_touch_guard_clear
+      - globals.set:
+          id: screensaver_wake_touch_guard_active
+          value: 'false'
+      - lvgl.widget.hide: screensaver_wake_touch_guard
 
   - id: screensaver_wake_touch_guard_clear
     mode: restart
@@ -791,7 +1664,38 @@ script:
     mode: restart
     then:
       - lambda: |-
+          std::string mode = normalize_brightness_mode(
+              id(brightness_mode).current_option());
           float pct = id(screensaver_dimmed_brightness).state;
+          if (!brightness_mode_manual(mode)) {
+            float day_pct = id(screensaver_dimmed_brightness_day).state;
+            if (std::isnan(day_pct) || day_pct <= 0.0f) day_pct = 10.0f;
+            if (day_pct < 1.0f) day_pct = 1.0f;
+            if (day_pct > 100.0f) day_pct = 100.0f;
+
+            float night_pct = id(screensaver_dimmed_brightness_night).state;
+            if (std::isnan(night_pct) || night_pct <= 0.0f) night_pct = day_pct;
+            if (night_pct < 1.0f) night_pct = 1.0f;
+            if (night_pct > 100.0f) night_pct = 100.0f;
+
+            auto now = panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now());
+            bool is_day = id(last_is_daytime);
+            int rise_h = id(sunrise_hour);
+            int rise_m = id(sunrise_minute);
+            int set_h = id(sunset_hour);
+            int set_m = id(sunset_minute);
+            bool times_valid = brightness_schedule_times(
+              mode,
+              id(sunrise_sunset_valid), id(sunrise_hour), id(sunrise_minute),
+              id(sunset_hour), id(sunset_minute),
+              id(brightness_dawn_time).state, id(brightness_dusk_time).state,
+              rise_h, rise_m, set_h, set_m);
+            pct = calc_brightness_pct(
+              times_valid, rise_h, rise_m, set_h, set_m,
+              now.is_valid() ? now.hour : 12, now.is_valid() ? now.minute : 0,
+              &is_day, day_pct, night_pct);
+            id(last_is_daytime) = is_day;
+          }
           if (std::isnan(pct) || pct <= 0.0f) pct = 10.0f;
           if (pct < 1.0f) pct = 1.0f;
           if (pct > 100.0f) pct = 100.0f;
@@ -802,8 +1706,13 @@ script:
           id(screensaver_dimmed_target_level) = target;
       - if:
           condition:
-            lambda: 'return id(screensaver_dimmed_active);'
+            lambda: |-
+              return id(espcontrol_app).display().current_mode_is(
+                  espcontrol::DisplayMode::DIMMED);
           then:
+            - script.execute:
+                id: backlight_note_internal_brightness
+                brightness: !lambda 'return id(screensaver_dimmed_target_level);'
             - light.turn_on:
                 id: display_backlight
                 brightness: !lambda 'return id(screensaver_dimmed_target_level);'
@@ -812,32 +1721,31 @@ script:
   # Keep the normal UI visible but lower the backlight and catch the first tap.
   - id: show_dimmed_view
     mode: restart
+    parameters:
+      generation: int
     then:
       - if:
           condition:
-            lambda: 'return !id(display_takeover_suspended);'
+            lambda: |-
+              return !id(espcontrol_app).display().takeover_active(
+                         espcontrol::DisplayTakeoverKind::INTERACTIVE) &&
+                  id(espcontrol_app).display().transition_is_current(
+                      static_cast<uint32_t>(generation), espcontrol::DisplayMode::DIMMED);
           then:
-            - script.execute: screensaver_dimmed_refresh_brightness
-            - script.wait: screensaver_dimmed_refresh_brightness
-            - globals.set:
-                id: display_asleep
-                value: 'true'
-            - globals.set:
-                id: screen_schedule_asleep
-                value: 'false'
-            - globals.set:
-                id: screensaver_display_off_active
-                value: 'false'
-            - globals.set:
-                id: screensaver_dimmed_active
-                value: 'true'
             - lvgl.resume:
-            - script.execute: clock_bar_hide
-            - script.wait: clock_bar_hide
+            - lambda: |-
+                if (!id(espcontrol_app).display().transition_is_current(
+                      static_cast<uint32_t>(generation), espcontrol::DisplayMode::DIMMED)) {
+                  id(show_dimmed_view).stop();
+                }
             - script.execute: hide_clock_view
             - lambda: 'refresh_screensaver_fullscreen(id(clock_screensaver), id(dim_screensaver_touch_guard));'
             - lvgl.widget.show: dim_screensaver_touch_guard
             - lambda: 'lv_obj_move_foreground(id(dim_screensaver_touch_guard));'
+            - script.execute: clock_bar_apply
+            - script.execute:
+                id: backlight_note_internal_brightness
+                brightness: !lambda 'return id(screensaver_dimmed_target_level);'
             - light.turn_on:
                 id: display_backlight
                 brightness: !lambda 'return id(screensaver_dimmed_target_level);'
@@ -853,8 +1761,10 @@ script:
           auto now = panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now());
 
           float pct = ${screen_saver_clock_default_brightness}.0f;
-          if (id(screen_schedule_asleep) &&
-              id(schedule_mode_clock)) {
+          if (id(espcontrol_app).display().target_source_is(
+                  espcontrol::DisplayRequestSource::SCREEN_SCHEDULE) &&
+              id(espcontrol_app).display().target_mode_is(
+                  espcontrol::DisplayMode::CLOCK)) {
             pct = id(schedule_clock_brightness).state;
             if (std::isnan(pct) || pct <= 0.0f) {
               pct = ${screen_schedule_clock_default_brightness}.0f;
@@ -885,8 +1795,14 @@ script:
             int rise_m = id(sunrise_minute);
             int set_h = id(sunset_hour);
             int set_m = id(sunset_minute);
+            std::string timing_mode = normalize_brightness_mode(
+                id(brightness_mode).current_option());
+            if (brightness_mode_manual(timing_mode)) {
+              timing_mode = id(brightness_last_automatic_uses_sun)
+                  ? "Sunrise and sunset" : "Fixed times";
+            }
             bool times_valid = brightness_schedule_times(
-              id(automatic_brightness_enabled).state,
+              timing_mode,
               id(sunrise_sunset_valid), id(sunrise_hour), id(sunrise_minute),
               id(sunset_hour), id(sunset_minute),
               id(brightness_dawn_time).state, id(brightness_dusk_time).state,
@@ -904,44 +1820,148 @@ script:
           id(screensaver_clock_target_level) = target;
       - if:
           condition:
-            lambda: 'return id(is_clock_showing);'
+            lambda: |-
+              return id(espcontrol_app).display().current_mode_is(
+                  espcontrol::DisplayMode::CLOCK);
           then:
+            - script.execute:
+                id: backlight_note_internal_brightness
+                brightness: !lambda 'return id(screensaver_clock_target_level);'
             - light.turn_on:
                 id: display_backlight
                 brightness: !lambda 'return id(screensaver_clock_target_level);'
-                transition_length: 400ms
+                transition_length: 0s
 
-  # Show the clock screensaver overlay
-  - id: show_clock_view
-    mode: single
+  # Refresh on entry and at the minute boundary, including time/format changes.
+  - id: clock_screensaver_update_time
+    then:
+      - lambda: |-
+          if (id(screensaver_sensor_presentation_active)) return;
+          apply_clock_screensaver_text_color(id(clock_label), id(schedule_clock_text_color).state);
+          apply_clock_screensaver_text_color(id(clock_date_label), id(schedule_clock_text_color).state);
+          auto time = panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now());
+          const bool show_date = id(clock_screensaver_show_date).state && time.is_valid();
+          if (show_date) {
+            char date_buf[96];
+            snprintf(date_buf, sizeof(date_buf), "%d %s %d", time.day_of_month,
+                     calendar_month_name(time.month), time.year);
+            lv_label_set_display_text(id(clock_date_label), date_buf);
+            espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(clock_date_label), false);
+          } else {
+            espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(clock_date_label), true);
+          }
+          if (time.is_valid()) {
+            char buf[8];
+            bool use_12h = id(clock_format_12h);
+            format_clock_time_without_suffix(buf, sizeof(buf),
+                                             time.hour, time.minute, use_12h);
+            lv_label_set_text(id(clock_label), buf);
+            position_clock_screensaver_label(id(clock_screensaver), id(clock_label), time.minute,
+                                             show_date ? id(clock_date_label) : nullptr);
+          }
+
+  - id: screensaver_sensor_render
+    then:
+      - lambda: |-
+          if (!id(screensaver_sensor_presentation_active)) return;
+
+          const auto &state = id(screensaver_sensor_state);
+          const auto &configured_unit = id(screensaver_sensor_unit).state;
+          const bool available = !state.empty() && ha_api_state_connected();
+          const bool numeric = available && state.find_first_not_of("0123456789.+-eE") == std::string::npos &&
+              esphome::parse_number<float>(state).has_value();
+          const bool inline_percent = numeric && configured_unit == "%";
+          const std::string value = available ? state + (inline_percent ? "%" : "") : "—";
+          screensaver_fill_screen(id(clock_screensaver));
+          lv_obj_update_layout(id(clock_screensaver));
+          // Reserve room for the existing burn-in drift and constrain long readings.
+          const lv_coord_t width = std::max<lv_coord_t>(16, lv_obj_get_width(id(clock_screensaver)) - 64);
+          const bool show_unit = numeric && !inline_percent && !configured_unit.empty();
+          const lv_coord_t unit_width = show_unit ? width / 4 : 0;
+          const lv_coord_t value_width = show_unit ? width - unit_width - 6 : width;
+          const auto *large_font = id(font_clock_display)->get_lv_font();
+          lv_point_t measured{};
+          if (numeric) {
+            lv_text_get_size(&measured, value.c_str(), large_font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+          }
+          const bool use_large_font = !available || (numeric && measured.x <= value_width);
+          const auto *caption_font = id(${clock_date_font})->get_lv_font();
+          const auto *value_font = use_large_font ? large_font : caption_font;
+          lv_obj_set_style_text_font(id(screensaver_sensor_value_label), value_font, LV_PART_MAIN);
+          lv_obj_set_height(id(screensaver_sensor_value_label), lv_font_get_line_height(value_font));
+          lv_obj_set_height(id(screensaver_sensor_unit_label), lv_font_get_line_height(caption_font));
+          lv_obj_set_height(id(screensaver_sensor_caption), lv_font_get_line_height(caption_font));
+          lv_label_set_display_text(id(screensaver_sensor_value_label), value.c_str());
+
+          if (show_unit) {
+            // Flex aligns the label bottoms. Offset the smaller label so the text baselines match.
+            lv_obj_set_style_margin_bottom(id(screensaver_sensor_unit_label),
+                                           value_font->base_line - caption_font->base_line, LV_PART_MAIN);
+            lv_label_set_display_text(id(screensaver_sensor_unit_label), configured_unit.c_str());
+            espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(screensaver_sensor_unit_label), false);
+          } else {
+            espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(screensaver_sensor_unit_label), true);
+          }
+
+          std::string caption = id(screensaver_sensor_label).state;
+          if (caption.empty()) {
+            const auto &entity = id(screensaver_sensor_entity).state;
+            if (entity.rfind("sensor.", 0) == 0) {
+              caption = entity.substr(7);
+              std::replace(caption.begin(), caption.end(), '_', ' ');
+            }
+          }
+          lv_label_set_display_text(id(screensaver_sensor_caption), caption.c_str());
+          for (auto *label : {id(screensaver_sensor_value_label), id(screensaver_sensor_unit_label),
+                              id(screensaver_sensor_caption)}) {
+            apply_clock_screensaver_text_color(label, id(schedule_clock_text_color).state);
+          }
+
+          lv_obj_set_style_max_width(id(screensaver_sensor_value_label), value_width, LV_PART_MAIN);
+          lv_obj_set_style_max_width(id(screensaver_sensor_unit_label), unit_width, LV_PART_MAIN);
+          lv_obj_set_width(id(screensaver_sensor_caption), width);
+          position_clock_screensaver_label(id(clock_screensaver), id(screensaver_sensor_reading),
+                                           (millis() / 60000) % 60);
+
+  - id: clock_screensaver_refresh_presentation
     then:
       - if:
           condition:
-            lambda: 'return !id(display_takeover_suspended);'
+            lambda: 'return id(screensaver_sensor_presentation_active);'
+          then:
+            - lvgl.widget.hide: [clock_label, clock_date_label]
+            - lvgl.widget.show: screensaver_sensor_reading
+            - script.execute: screensaver_sensor_render
+          else:
+            - lvgl.widget.hide: screensaver_sensor_reading
+            - lvgl.widget.show: clock_label
+            - script.execute: clock_screensaver_update_time
+
+  # Show the clock screensaver overlay
+  - id: show_clock_view
+    mode: restart
+    parameters:
+      generation: int
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return !id(espcontrol_app).display().takeover_active(
+                         espcontrol::DisplayTakeoverKind::INTERACTIVE) &&
+                  id(espcontrol_app).display().transition_is_current(
+                      static_cast<uint32_t>(generation), espcontrol::DisplayMode::CLOCK);
           then:
             - lambda: 'navigation_return_home(id(main_page)->obj);'
-            - globals.set:
-                id: screensaver_dimmed_active
-                value: 'false'
             - lvgl.widget.hide: dim_screensaver_touch_guard
-            - script.execute: clock_screensaver_refresh_brightness
-            - script.wait: clock_screensaver_refresh_brightness
-            - lambda: |-
-                id(is_clock_showing) = true;
-                apply_clock_screensaver_text_color(id(clock_label), id(schedule_clock_text_color).state);
-                auto time = panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now());
-                if (time.is_valid()) {
-                  char buf[8];
-                  bool use_12h = id(clock_format_12h);
-                  format_clock_time_without_suffix(buf, sizeof(buf),
-                                                   time.hour, time.minute, use_12h);
-                  lv_label_set_text(id(clock_label), buf);
-                  position_clock_screensaver_label(id(clock_screensaver), id(clock_label), time.minute);
-                }
+            - script.execute: screensaver_sensor_refresh_subscription
+            - script.execute: clock_screensaver_refresh_presentation
             - script.execute: clock_bar_hide
             - script.wait: clock_bar_hide
-            - script.execute: backlight_fade_current_ui_to_black
-            - script.wait: backlight_fade_current_ui_to_black
+            - lambda: |-
+                if (!id(espcontrol_app).display().transition_is_current(
+                      static_cast<uint32_t>(generation), espcontrol::DisplayMode::CLOCK)) {
+                  id(show_clock_view).stop();
+                }
             - lambda: |-
                 lv_obj_t *temperature_labels[] = {
                   id(temperatures),
@@ -951,32 +1971,24 @@ script:
                                                  id(network_status_button));
                 network_status_hide_modal();
                 refresh_screensaver_fullscreen(id(clock_screensaver), id(dim_screensaver_touch_guard));
-                lv_obj_clear_flag(id(clock_screensaver), LV_OBJ_FLAG_HIDDEN);
+                espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(clock_screensaver), false);
                 lv_obj_move_foreground(id(clock_screensaver));
-            - output.set_level:
-                id: gpio_backlight_pwm
-                level: 0%
-            - delay: 50ms
-            - output.set_level:
-                id: gpio_backlight_pwm
-                level: !lambda 'return id(screensaver_clock_target_level) * 0.20f;'
-            - delay: 50ms
-            - output.set_level:
-                id: gpio_backlight_pwm
-                level: !lambda 'return id(screensaver_clock_target_level) * 0.40f;'
-            - delay: 50ms
-            - output.set_level:
-                id: gpio_backlight_pwm
-                level: !lambda 'return id(screensaver_clock_target_level) * 0.60f;'
-            - delay: 50ms
-            - output.set_level:
-                id: gpio_backlight_pwm
-                level: !lambda 'return id(screensaver_clock_target_level) * 0.80f;'
-            - delay: 50ms
-            - output.set_level:
-                id: gpio_backlight_pwm
-                level: !lambda 'return id(screensaver_clock_target_level);'
-            - delay: 50ms
+                // Commit the black clock frame while the current UI brightness
+                // is still active. If PWM is lowered before LVGL refreshes, the
+                // previous screen visibly dims before the clock replaces it.
+                lv_refr_now(nullptr);
+                espcontrol::apply_backlight_fade_level(
+                    id(display_backlight),
+                    id(screensaver_clock_target_level));
+            - lambda: |-
+                if (!id(espcontrol_app).display().transition_is_current(
+                      static_cast<uint32_t>(generation), espcontrol::DisplayMode::CLOCK)) {
+                  id(show_clock_view).stop();
+                  return;
+                }
+            - script.execute:
+                id: backlight_note_internal_brightness
+                brightness: !lambda 'return id(screensaver_clock_target_level);'
             - light.turn_on:
                 id: display_backlight
                 brightness: !lambda 'return id(screensaver_clock_target_level);'
@@ -988,9 +2000,81 @@ script:
   - id: hide_clock_view
     mode: single
     then:
-      - lambda: 'id(is_clock_showing) = false;'
       - lvgl.widget.hide: clock_screensaver
+      - script.execute: screensaver_sensor_refresh_subscription
+      - script.execute: clock_overlay_hide
       - script.execute: clock_bar_apply
+
+  # Optional clock and metadata over the camera/image screensaver. Media
+  # cover art owns its presentation and must never show this overlay.
+  - id: clock_overlay_hide
+    mode: restart
+    then:
+      - lvgl.widget.hide: clock_image_overlay
+
+  - id: clock_overlay_apply
+    mode: restart
+    parameters:
+      target_mode: int
+    then:
+      - lambda: |-
+          const auto mode = static_cast<espcontrol::DisplayMode>(target_mode);
+          if (mode != espcontrol::DisplayMode::CAMERA) {
+            espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(clock_image_overlay), true);
+            return;
+          }
+          auto time = panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now());
+          const bool clock_visible = id(clock_overlay_enabled).state && time.is_valid();
+          const bool metadata_visible = mode == espcontrol::DisplayMode::CAMERA &&
+              id(metadata_overlay_enabled).state &&
+              ha_api_state_connected() && !id(photo_metadata_value).empty() &&
+              id(photo_metadata_subscribed_entity) == id(screensaver_metadata_entity).state &&
+              id(photo_metadata_subscription_generation) == ha_subscription_generation();
+          if (!clock_visible && !metadata_visible) {
+            espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(clock_image_overlay), true);
+            return;
+          }
+          auto show = [](lv_obj_t *obj, bool visible) {
+            if (visible) espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(obj, false);
+            else espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(obj, true);
+          };
+          show(id(clock_image_overlay_shadow), clock_visible);
+          show(id(clock_image_overlay_label), clock_visible);
+          show(id(photo_metadata_shadow), metadata_visible);
+          show(id(photo_metadata_label), metadata_visible);
+          if (clock_visible) {
+            char buf[8];
+            format_clock_time_without_suffix(buf, sizeof(buf),
+                                             time.hour, time.minute, id(clock_format_12h));
+            lv_label_set_text(id(clock_image_overlay_shadow), buf);
+            lv_label_set_text(id(clock_image_overlay_label), buf);
+          }
+          if (metadata_visible) {
+            lv_label_set_text(id(photo_metadata_shadow), id(photo_metadata_value).c_str());
+            lv_label_set_text(id(photo_metadata_label), id(photo_metadata_value).c_str());
+          }
+          apply_clock_screensaver_text_color(
+              id(clock_image_overlay_label), id(schedule_clock_text_color).state);
+          position_clock_image_overlay(
+              id(clock_image_overlay), id(clock_image_overlay_shadow),
+              id(clock_image_overlay_label), id(photo_metadata_label),
+              id(photo_metadata_shadow),
+              clock_visible, metadata_visible);
+          espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(clock_image_overlay), false);
+          lv_obj_move_foreground(id(clock_image_overlay));
+
+  - id: clock_overlay_keep_on_top
+    mode: restart
+    then:
+      - lambda: |-
+          const auto mode = id(espcontrol_app).display().current_mode();
+          if (mode != espcontrol::DisplayMode::CAMERA) {
+            espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(id(clock_image_overlay), true);
+            return;
+          }
+          if (!espcontrol::lvgl_flags::is_set<LV_OBJ_FLAG_HIDDEN>(id(clock_image_overlay))) {
+            lv_obj_move_foreground(id(clock_image_overlay));
+          }
 
   # Keep the clock above any screen changes or top-layer overlays that appear
   # after the screensaver starts.
@@ -998,7 +2082,8 @@ script:
     mode: restart
     then:
       - lambda: |-
-          if (!id(is_clock_showing)) return;
+          if (!id(espcontrol_app).display().current_mode_is(
+                espcontrol::DisplayMode::CLOCK)) return;
           lv_obj_t *temperature_labels[] = {
             id(temperatures),
           };
@@ -1010,27 +2095,33 @@ script:
           lv_obj_move_foreground(id(clock_screensaver));
 
 # -----------------------------------------------------------------------------
-# Clock screensaver drift update (repositions label for burn-in prevention)
+# Screensaver layering and brightness/image-overlay maintenance
 # -----------------------------------------------------------------------------
 interval:
+  # Web changes are applied on the firmware loop, never from an HTTP callback.
+  - interval: 100ms
+    then:
+      - script.execute: screensaver_pin_refresh_ui
   - interval: 1s
     then:
       - script.execute: clock_screensaver_keep_on_top
+      - script.execute: clock_overlay_keep_on_top
+      - script.execute: display_mode_reconcile
   - interval: 30s
     then:
       - if:
           condition:
-            lambda: 'return id(is_clock_showing);'
+            lambda: |-
+              return id(espcontrol_app).display().current_mode_is(
+                  espcontrol::DisplayMode::CLOCK);
           then:
             - script.execute: clock_screensaver_refresh_brightness
-      - lambda: |-
-          if (!id(is_clock_showing)) return;
-          apply_clock_screensaver_text_color(id(clock_label), id(schedule_clock_text_color).state);
-          auto time = panel_time_or_fallback(id(panel_time).now(), id(homeassistant_time).now());
-          if (!time.is_valid()) return;
-          char buf[8];
-          bool use_12h = id(clock_format_12h);
-          format_clock_time_without_suffix(buf, sizeof(buf),
-                                           time.hour, time.minute, use_12h);
-          lv_label_set_text(id(clock_label), buf);
-          position_clock_screensaver_label(id(clock_screensaver), id(clock_label), time.minute);
+      - if:
+          condition:
+            lambda: |-
+              const auto mode = id(espcontrol_app).display().current_mode();
+              return mode == espcontrol::DisplayMode::CAMERA;
+          then:
+            - script.execute:
+                id: clock_overlay_apply
+                target_mode: !lambda 'return static_cast<int>(id(espcontrol_app).display().current_mode());'

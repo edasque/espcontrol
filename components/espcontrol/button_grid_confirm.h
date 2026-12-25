@@ -55,15 +55,21 @@ inline void switch_confirmation_hide_modal() {
 
 inline void switch_confirmation_confirm() {
   SwitchConfirmationModalUi &ui = switch_confirmation_modal_ui();
+  bool is_garage_command = ui.cfg.type == "garage" && garage_command_mode(ui.cfg.sensor);
   if (action_script_confirmation_enabled(ui.cfg)) {
     send_action_card_action(ui.cfg);
+  } else if (is_garage_command) {
+    send_cover_command_action(ui.cfg);
+  } else if (is_cover_entity(ui.cfg.entity)) {
+    // Garage and generic toggle cards treat open as on. Preserve the direction
+    // chosen before confirmation instead of sending an unsupported turn_on/off.
+    send_cover_command_action(ui.cfg.entity, ui.turn_on ? "open" : "close");
   } else if (!ui.cfg.entity.empty()) {
     if (ui.turn_on) send_turn_on_action(ui.cfg.entity);
     else send_turn_off_action(ui.cfg.entity);
   }
-  if (ui.btn_obj && !action_script_confirmation_enabled(ui.cfg)) {
-    if (ui.turn_on) lv_obj_add_state(ui.btn_obj, LV_STATE_CHECKED);
-    else lv_obj_clear_state(ui.btn_obj, LV_STATE_CHECKED);
+  if (ui.btn_obj && !action_script_confirmation_enabled(ui.cfg) && !is_garage_command) {
+    set_card_checked_state(ui.btn_obj, ui.turn_on);
   }
   switch_confirmation_hide_modal();
 }
@@ -78,7 +84,7 @@ inline void switch_confirmation_open_modal(const ParsedCfg &p, lv_obj_t *btn_obj
 
   ControlModalShell shell = control_modal_open_shell(
     ControlModalKind::SWITCH_CONFIRMATION, btn_obj, 100, icon_font,
-    "\U000F0156", true, switch_confirmation_hide_modal);
+    switch_confirmation_hide_modal);
   SwitchConfirmationModalUi &ui = switch_confirmation_modal_ui();
   ui.cfg = p;
   ui.btn_obj = btn_obj;
@@ -103,16 +109,16 @@ inline void switch_confirmation_open_modal(const ParsedCfg &p, lv_obj_t *btn_obj
 
   ui.message_lbl = lv_label_create(ui.panel);
   std::string message = switch_confirmation_message(p);
-  lv_label_set_text(ui.message_lbl, message.c_str());
+  lv_label_set_display_text(ui.message_lbl, message.c_str());
   lv_label_set_long_mode(ui.message_lbl, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(ui.message_lbl, content_w);
-  lv_obj_set_style_text_color(ui.message_lbl, lv_color_hex(DARK_TEXT_PRIMARY), LV_PART_MAIN);
+  lv_obj_set_style_text_color(ui.message_lbl, lv_color_hex(current_theme().text_primary), LV_PART_MAIN);
   lv_obj_set_style_text_align(ui.message_lbl, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
   if (message_font) lv_obj_set_style_text_font(ui.message_lbl, message_font, LV_PART_MAIN);
 
   ui.no_btn = control_modal_create_text_button(
     ui.panel, switch_confirmation_no_text(p), button_max_w, button_min_w, button_h,
-    button_h / 2, DARK_BORDER, button_font);
+    button_h / 2, theme_display_color(current_theme().border), button_font);
   uint32_t confirm_color = current_button_primary_color();
   ui.confirm_btn = control_modal_create_text_button(
     ui.panel, switch_confirmation_yes_text(p), button_max_w, button_min_w, button_h,
@@ -149,9 +155,9 @@ inline void switch_confirmation_open_modal(const ParsedCfg &p, lv_obj_t *btn_obj
   lv_obj_align(ui.no_btn, LV_ALIGN_CENTER, no_x, action_y);
   lv_obj_align(ui.confirm_btn, LV_ALIGN_CENTER, confirm_x, action_y);
 
-  lv_obj_add_event_cb(ui.no_btn, [](lv_event_t *) {
+  bind_navigation_button_action(ui.no_btn, [](lv_event_t *) {
     switch_confirmation_hide_modal();
-  }, LV_EVENT_CLICKED, nullptr);
+  }, nullptr);
   lv_obj_add_event_cb(ui.confirm_btn, [](lv_event_t *) {
     switch_confirmation_confirm();
   }, LV_EVENT_CLICKED, nullptr);
