@@ -1,23 +1,26 @@
-name: Deploy Docs
+name: Deploy Legacy Firmware Assets
 
 on:
   push:
     branches: [main]
     paths:
-      - 'docs/**'
       - 'devices/manifest.json'
       - 'scripts/check_public_firmware.py'
+      - 'scripts/stage_firmware_channel.py'
+      - 'scripts/firmware_release.py'
+      - 'scripts/redirect_published_docs.py'
+      - 'scripts/build.py'
+      - 'scripts/prepare_release_web_assets.py'
       - 'scripts/prune_actions_cache.sh'
-      - 'package.json'
-      - 'package-lock.json'
       - '.github/workflows/pages.yml'
   workflow_run:
-    workflows: ["Build Release"]
+    workflows: ["Build Release", "Nightly Firmware"]
     types: [completed]
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -30,22 +33,23 @@ env:
   ESPCONTROL_NPM_CACHE_MAX_MB: 512
 
 jobs:
-  build-docs:
-    name: Build Docs
+  build-legacy-site:
+    name: Prepare legacy redirects and web assets
     if: >-
       github.event_name != 'workflow_run' ||
-      github.event.workflow_run.conclusion == 'success'
+      (github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.name != 'Nightly Firmware' || github.event.workflow_run.head_branch == 'main'))
     runs-on: self-hosted
     steps:
       - name: Prepare self-hosted workspace
         run: rm -rf "${GITHUB_WORKSPACE}/.esphome" || sudo rm -rf "${GITHUB_WORKSPACE}/.esphome"
 
-      - uses: actions/checkout@v7.0.0
+      - uses: actions/checkout@v7.0.1
       - run: git sparse-checkout disable || true
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
 
       - name: Install dependencies
         run: |
@@ -54,28 +58,75 @@ jobs:
           npm ci --prefer-offline --cache "${NPM_CACHE}"
           bash scripts/prune_actions_cache.sh "${NPM_CACHE}" "${ESPCONTROL_NPM_CACHE_MAX_MB}" --strategy reset
 
-      - name: Build docs
+      - name: Download verified release web assets
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Build Release'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-web-assets
+          path: release-web-assets
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Use verified release web assets
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Build Release'
+        run: cp -a release-web-assets/. docs/public/webserver/
+
+      - name: Prepare published release web assets
+        if: github.event_name != 'workflow_run' || github.event.workflow_run.name == 'Nightly Firmware'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RELEASE_TAG=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and (.tag_name | startswith("v0.0.0-nightly.") | not)) | .tag_name' | sed -n '1p')
+          if [ -z "${RELEASE_TAG}" ]; then
+            echo "No published release exists yet; keeping the checked-in web asset compatibility list."
+            exit 0
+          fi
+          LEGACY_WEB_DIR=$(mktemp -d)
+          trap 'rm -rf "${LEGACY_WEB_DIR}"' EXIT
+          python3 scripts/prepare_release_web_assets.py --legacy-only "${RELEASE_TAG}" \
+            --published-web-assets "${LEGACY_WEB_DIR}"
+          LEGACY_WEB_ARGS=(--legacy-web-manifest "${LEGACY_WEB_DIR}/web-assets.json")
+          python3 scripts/build.py www --retain-current-bundle "${LEGACY_WEB_ARGS[@]}"
+          python3 scripts/build.py www --check --retain-current-bundle "${LEGACY_WEB_ARGS[@]}"
+
+      - name: Build legacy documentation routes
         run: npm run docs:build
 
-      - name: Upload docs artifact
+      - name: Stage legacy redirects and web assets
+        id: legacy-site
+        run: |
+          legacy_site=$(mktemp -d "$RUNNER_TEMP/legacy-site.XXXXXX")
+          python3 scripts/redirect_published_docs.py docs/.vitepress/dist "$legacy_site"
+          echo "path=$legacy_site" >> "$GITHUB_OUTPUT"
+
+      - name: Upload legacy site artifact
         uses: actions/upload-artifact@v7
         with:
-          name: docs-dist
-          path: docs/.vitepress/dist
+          name: legacy-site
+          path: ${{ steps.legacy-site.outputs.path }}
+          if-no-files-found: error
 
   download-firmware:
     name: Download Firmware
     if: >-
       github.event_name != 'workflow_run' ||
-      github.event.workflow_run.conclusion == 'success'
+      (github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.name != 'Nightly Firmware' || github.event.workflow_run.head_branch == 'main'))
     runs-on: self-hosted
     steps:
       - name: Prepare self-hosted workspace
         run: rm -rf "${GITHUB_WORKSPACE}/.esphome" || sudo rm -rf "${GITHUB_WORKSPACE}/.esphome"
 
-      - uses: actions/checkout@v7.0.0
+      - uses: actions/checkout@v7.0.1
         with:
-          sparse-checkout: devices/manifest.json
+          sparse-checkout: |
+            devices/manifest.json
+            /devices/*/device/device.yaml
+            product/release_contract.json
+            scripts/firmware_release.py
+            scripts/stage_firmware_channel.py
           sparse-checkout-cone-mode: false
 
       - name: Set device slugs
@@ -87,12 +138,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          RELEASES_JSON=$(curl -fsSL \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=30")
+          RELEASES_JSON=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.tag_name | startswith("v0.0.0-nightly.") | not)' | jq -sc '.[0:30]')
           STABLE_RELEASES_JSON=$(printf '%s' "${RELEASES_JSON}" | jq -c '[.[] | select((.draft | not) and (.prerelease | not))][0:5]')
-          RELEASE_COUNT=$(printf '%s' "${STABLE_RELEASES_JSON}" | jq 'length')
+          # Older firmware and its immutable editor need the read/import-only
+          # release even after it rolls out of the normal version history.
+          GATEWAY_TAG=$(jq -er '.panelConfigCompatibility.legacyGatewayRelease' product/release_contract.json)
+          GATEWAY_RELEASE=$(jq -c --arg tag "${GATEWAY_TAG}" \
+            'first(.[] | select(.tag_name == $tag and (.draft | not) and (.prerelease | not))) // empty' \
+            <<< "${RELEASES_JSON}")
+          if [ -z "${GATEWAY_RELEASE}" ]; then
+            GATEWAY_RELEASE=$(curl -fsSL \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${GATEWAY_TAG}")
+          fi
+          jq -e --arg tag "${GATEWAY_TAG}" \
+            '.tag_name == $tag and (.draft | not) and (.prerelease | not)' \
+            <<< "${GATEWAY_RELEASE}" >/dev/null
+          STABLE_RELEASES_JSON=$(jq -c --argjson gateway "${GATEWAY_RELEASE}" \
+            'if any(.[]; .tag_name == $gateway.tag_name) then . else . + [$gateway] end' \
+            <<< "${STABLE_RELEASES_JSON}")
+          RELEASE_COUNT=$(jq 'length' <<< "${STABLE_RELEASES_JSON}")
 
           if [ "${RELEASE_COUNT}" -eq 0 ]; then
             echo "::warning::No stable firmware releases found"
@@ -130,11 +197,43 @@ jobs:
               "${MANIFEST_PATH}"
           }
 
+          NATIVE_RELEASES=()
+          NATIVE_ONLY_RELEASES=()
+          GATEWAY_PHASE=
+          for IDX in $(seq 0 $((RELEASE_COUNT - 1))); do
+            RELEASE_JSON=$(printf '%s' "${STABLE_RELEASES_JSON}" | jq -c ".[$IDX]")
+            if ! jq -e 'any(.assets[]; .name == "release-manifest.json")' <<< "${RELEASE_JSON}" >/dev/null; then
+              continue
+            fi
+            RELEASE_TAG=$(jq -r '.tag_name' <<< "${RELEASE_JSON}")
+            CONTRACT_TMP=$(mktemp)
+            download_asset "${RELEASE_JSON}" release-manifest.json "${CONTRACT_TMP}"
+            PHASE=$(jq -er --arg tag "${RELEASE_TAG}" \
+              'select(.releaseVersion == $tag) | .releaseContract.panelConfigCompatibility.phase // "legacy"' \
+              "${CONTRACT_TMP}")
+            rm -f "${CONTRACT_TMP}"
+            if [ "${RELEASE_TAG}" = "${GATEWAY_TAG}" ]; then
+              GATEWAY_PHASE="${PHASE}"
+            fi
+            case "${PHASE}" in
+              read-import-only) NATIVE_RELEASES+=("${RELEASE_TAG}") ;;
+              native-only)
+                NATIVE_RELEASES+=("${RELEASE_TAG}")
+                NATIVE_ONLY_RELEASES+=("${RELEASE_TAG}")
+                ;;
+            esac
+          done
+
+          if [ "${GATEWAY_PHASE}" != read-import-only ]; then
+            echo "::error::The compatibility gateway is missing its read/import-only release contract"
+            exit 1
+          fi
+
           for SLUG in $DEVICE_SLUGS; do
             mkdir -p "firmware/${SLUG}"
             INDEX_ENTRIES=$(mktemp)
+            NATIVE_INDEX_ENTRIES=$(mktemp)
             HAVE_CURRENT=false
-            : > "${INDEX_ENTRIES}"
 
             for IDX in $(seq 0 $((RELEASE_COUNT - 1))); do
               RELEASE_JSON=$(printf '%s' "${STABLE_RELEASES_JSON}" | jq -c ".[$IDX]")
@@ -152,7 +251,12 @@ jobs:
               fi
               VERSION_PATH=$(printf '%s' "${VERSION}" | sed 's/[^A-Za-z0-9._-]/_/g')
 
-              if [ "${HAVE_CURRENT}" = false ]; then
+              IS_GATEWAY=false
+              if [ "${HAVE_CURRENT}" = false ] && \
+                 { [ "${#NATIVE_ONLY_RELEASES[@]}" -eq 0 ] || [ "${RELEASE_TAG}" = "${GATEWAY_TAG}" ]; }; then
+                IS_GATEWAY=true
+              fi
+              if [ "${IS_GATEWAY}" = true ]; then
                 OTA_OUTPUT="firmware/${SLUG}/${SLUG}.ota.bin"
                 OTA_INDEX_PATH="${SLUG}.ota.bin"
               else
@@ -164,9 +268,17 @@ jobs:
                 continue
               fi
 
-              if [ "${HAVE_CURRENT}" = false ]; then
+              if [ "${IS_GATEWAY}" = true ]; then
                 cp "${MANIFEST_TMP}" "firmware/${SLUG}/manifest.json"
                 download_asset "${RELEASE_JSON}" "${SLUG}.factory.bin" "firmware/${SLUG}/${SLUG}.factory.bin" || true
+                RECOVERY_MANIFEST="firmware/${SLUG}/recovery/manifest.json"
+                if download_asset "${RELEASE_JSON}" "${SLUG}.recovery.manifest.json" "${RECOVERY_MANIFEST}"; then
+                  if ! download_asset "${RELEASE_JSON}" "${SLUG}.recovery.bin" \
+                    "firmware/${SLUG}/recovery/${SLUG}.recovery.bin"; then
+                    echo "::error::${SLUG} recovery manifest exists but its recovery image is missing"
+                    exit 1
+                  fi
+                fi
                 HAVE_CURRENT=true
               fi
 
@@ -175,24 +287,42 @@ jobs:
                 echo "::warning::${SLUG} ${VERSION} manifest does not include an OTA md5"
                 continue
               fi
+              NATIVE_MANIFEST="firmware/${SLUG}/native.json"
+              if [ ! -f "${NATIVE_MANIFEST}" ] && [[ " ${NATIVE_RELEASES[*]} " == *" ${RELEASE_TAG} "* ]]; then
+                jq --arg path "${OTA_INDEX_PATH}" \
+                  '.builds |= map(del(.parts) | .ota.path = $path)' \
+                  "${MANIFEST_TMP}" > "${NATIVE_MANIFEST}"
+              fi
               ENTRY_RELEASE_URL=$(ota_release_url "${MANIFEST_TMP}" "${SLUG}.ota.bin")
               if [ -z "${ENTRY_RELEASE_URL}" ]; then
                 ENTRY_RELEASE_URL="${RELEASE_HTML_URL}"
               fi
 
-              jq -n \
+              ENTRY=$(jq -cn \
                 --arg version "${VERSION}" \
                 --arg release_url "${ENTRY_RELEASE_URL}" \
                 --arg ota_path "${OTA_INDEX_PATH}" \
                 --arg ota_md5 "${OTA_MD5}" \
-                '{version:$version, release_url:$release_url, ota:{path:$ota_path, md5:$ota_md5}}' \
-                >> "${INDEX_ENTRIES}"
+                '{version:$version, release_url:$release_url, ota:{path:$ota_path, md5:$ota_md5}}')
+              printf '%s\n' "${ENTRY}" >> "${NATIVE_INDEX_ENTRIES}"
+              if [[ " ${NATIVE_ONLY_RELEASES[*]} " != *" ${RELEASE_TAG} "* ]]; then
+                printf '%s\n' "${ENTRY}" >> "${INDEX_ENTRIES}"
+              fi
             done
 
             if [ -s "${INDEX_ENTRIES}" ]; then
               jq -s --arg device "${SLUG}" '{device:$device, versions:.}' \
                 "${INDEX_ENTRIES}" > "firmware/${SLUG}/versions.json"
             fi
+            if [ -s "${NATIVE_INDEX_ENTRIES}" ]; then
+              jq -s --arg device "${SLUG}" '{device:$device, versions:.}' \
+                "${NATIVE_INDEX_ENTRIES}" > "firmware/${SLUG}/native-versions.json"
+            fi
+            if [ "${#NATIVE_ONLY_RELEASES[@]}" -gt 0 ] && [ "${HAVE_CURRENT}" = false ]; then
+              echo "::error::${SLUG} is missing the compatibility gateway firmware"
+              exit 1
+            fi
+            rm -f "${INDEX_ENTRIES}" "${NATIVE_INDEX_ENTRIES}"
           done
 
       - name: Download firmware from latest pre-release
@@ -203,7 +333,7 @@ jobs:
             -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=20")
-          BETA_ASSETS=$(printf '%s' "${RELEASES_JSON}" | jq -c '[.[] | select(.prerelease)][0].assets // []')
+          BETA_ASSETS=$(printf '%s' "${RELEASES_JSON}" | jq -c '[.[] | select((.draft | not) and .prerelease and (.tag_name | startswith("v0.0.0-nightly.") | not))][0].assets // []')
 
           if [ "${BETA_ASSETS}" != "[]" ]; then
             download_beta_asset() {
@@ -231,10 +361,37 @@ jobs:
             wait
           fi
 
+      - name: Stage verified firmware channels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STABLE_TAG: ${{ vars.ESPCONTROL_STABLE_RELEASE_TAG || 'v2.16.0' }}
+        run: |
+          channel_root=$(mktemp -d)
+          trap 'rm -rf "$channel_root"' EXIT
+          stage_channel() {
+            python3 -B scripts/stage_firmware_channel.py \
+              --repo "$GITHUB_REPOSITORY" --channel "$1" --tag "$2" \
+              --output "$channel_root/$1"
+            cp -a "$channel_root/$1/firmware/." firmware/
+          }
+          stage_channel stable "$STABLE_TAG"
+          nightly_tag=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select((.draft | not) and .prerelease) | .tag_name' |
+            awk '/^v0[.]0[.]0-nightly[.][0-9]+$/' | sort -t. -k4,4n | tail -n 1)
+          if [[ -n "$nightly_tag" ]]; then
+            stage_channel nightly "$nightly_tag"
+          fi
+          for slug in $DEVICE_SLUGS; do
+            if [[ -f "firmware/$slug/native.json" && ! -f "firmware/$slug/stable/native.json" ]]; then
+              echo "::error::Stable release $STABLE_TAG does not cover $slug"
+              exit 1
+            fi
+          done
+
       - name: Verify firmware assets
         run: |
           MISSING=false
-          OPTIONAL_FIRMWARE_SLUGS="guition-esp32-p4-jc8012p4a1 guition-esp32-p4-jc8012p4a1-v2 esp32-p4-86"
+          OPTIONAL_FIRMWARE_SLUGS="guition-esp32-p4-jc8012p4a1 guition-esp32-p4-jc8012p4a1-v2 guition-esp32-p4-jc8012p4a1-v3 guition-esp32-p4-jc4880p443-v3 guition-esp32-p4-jc1060p470-v2 guition-esp32-p4-jc1060p470-v3 esp32-p4-86"
           for SLUG in $DEVICE_SLUGS; do
             MANIFEST="firmware/${SLUG}/manifest.json"
             if [ ! -f "$MANIFEST" ]; then
@@ -256,36 +413,64 @@ jobs:
 
   deploy:
     name: Deploy to Pages
-    needs: [build-docs, download-firmware]
+    needs: [build-legacy-site, download-firmware]
     runs-on: self-hosted
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v7.0.0
+      - uses: actions/checkout@v7.0.1
         with:
           sparse-checkout: |
             devices/manifest.json
             scripts/check_public_firmware.py
           sparse-checkout-cone-mode: false
 
-      - name: Download docs artifact
+      - name: Download legacy site artifact
         uses: actions/download-artifact@v8
         with:
-          name: docs-dist
+          name: legacy-site
           path: dist
 
       - name: Download firmware artifact
         uses: actions/download-artifact@v8
-        continue-on-error: true
         with:
           name: firmware
           path: dist/firmware
 
       - name: Upload pages artifact
+        id: pages-artifact
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+
+      - name: Wait for Pages artifact to appear
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_ARTIFACT_ID: ${{ steps.pages-artifact.outputs.artifact_id }}
+        shell: bash
+        run: |
+          if [[ -z "$PAGES_ARTIFACT_ID" ]]; then
+            echo '::error::The Pages upload did not return an artifact ID.'
+            exit 1
+          fi
+
+          # The upload can finish before GitHub lists the artifact for this run.
+          for attempt in {1..12}; do
+            if artifact_ids=$(gh api --method GET \
+              "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              -f name=github-pages --jq '.artifacts[] | select(.expired == false) | .id') \
+              && [[ "$artifact_ids" == "$PAGES_ARTIFACT_ID" ]]; then
+              echo "Pages artifact $PAGES_ARTIFACT_ID is available."
+              exit 0
+            fi
+            if [[ "$attempt" -lt 12 ]]; then
+              sleep 5
+            fi
+          done
+          echo "::error::Could not confirm Pages artifact $PAGES_ARTIFACT_ID as the only active github-pages artifact for run $GITHUB_RUN_ID."
+          exit 1
 
       - name: Deploy to GitHub Pages
         id: deployment
@@ -296,6 +481,30 @@ jobs:
           python3 scripts/check_public_firmware.py
           --base-url "${{ steps.deployment.outputs.page_url }}"
           --manifest devices/manifest.json
-          --optional-stable-slugs guition-esp32-p4-jc8012p4a1 guition-esp32-p4-jc8012p4a1-v2 esp32-p4-86
+          --optional-stable-slugs guition-esp32-p4-jc8012p4a1 guition-esp32-p4-jc8012p4a1-v2 guition-esp32-p4-jc8012p4a1-v3 guition-esp32-p4-jc4880p443-v3 guition-esp32-p4-jc1060p470-v2 guition-esp32-p4-jc1060p470-v3 esp32-p4-86
           --retries 5
           --delay 20
+
+  refresh-public-docs:
+    name: Request public docs refresh
+    if: >-
+      github.repository == 'jtenniswood/espcontrol' &&
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.name == 'Build Release'
+    runs-on: [self-hosted, Linux, X64, espcontrol, runner]
+    permissions: {}
+    steps:
+      - name: Notify the docs repository
+        env:
+          GH_TOKEN: ${{ secrets.DOCS_DEPLOY_TOKEN }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "The docs repository will pick up the release on its next scheduled check."
+            exit 0
+          fi
+
+          if ! gh workflow run pages.yml --repo jtenniswood/espcontrol-docs --ref main \
+            -f check_for_new_release=true; then
+            echo "::warning::Could not notify the docs repository. Its scheduled release check will retry."
+          fi

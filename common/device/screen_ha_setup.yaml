@@ -2,20 +2,35 @@
 # SCREEN: HOME ASSISTANT SETUP
 # =============================================================================
 # Shown when WiFi is connected but the Home Assistant API client has not
-# connected yet. Tells the user to add the device in Home Assistant.
+# connected yet. Also shows repair guidance after a sustained HA outage on
+# configured displays. Tells first-time users to add the device in Home Assistant.
 # Automatically advances when the API client connects.
 # =============================================================================
+
+esphome:
+  on_boot:
+    - priority: -210
+      then:
+        - lambda: 'register_theme_static_page(id(ha_setup_page)->obj);'
+
+globals:
+  - id: ha_connection_warning_active
+    type: bool
+    initial_value: 'false'
+  - id: ha_connection_warning
+    type: espcontrol::HaConnectionWarning
 
 lvgl:
   pages:
     - id: ha_setup_page
-      bg_color: 0x000000
+      bg_color: $theme_background_color
       scrollable: false
       pad_all: 0
       widgets:
         - obj:
-            width: $screen_width
-            height: $screen_height
+            # Follow the page bounds when LVGL rotates the display.
+            width: 100%
+            height: 100%
             bg_opa: 0%
             border_width: 0
             pad_all: 0
@@ -23,15 +38,22 @@ lvgl:
             clickable: true
             on_press:
               then:
-                - script.stop: setup_screen_dim
-                - light.turn_on:
-                    id: display_backlight
-                    brightness: 90%
-                - script.execute: setup_screen_dim
+                - if:
+                    condition:
+                      lambda: 'return !id(ha_connection_warning_active);'
+                    then:
+                      - script.execute: setup_screen_dim_cancel
+                      - script.execute:
+                          id: backlight_note_internal_brightness
+                          brightness: 0.9
+                      - light.turn_on:
+                          id: display_backlight
+                          brightness: 90%
+                      - script.execute: setup_screen_dim
             widgets:
               - obj:
                   align: center
-                  width: $content_width
+                  width: 92%
                   height: SIZE_CONTENT
                   bg_opa: 0%
                   border_width: 0
@@ -48,37 +70,147 @@ lvgl:
                     - label:
                         text_font: $setup_icon_font_id
                         text: $icon_home_assistant
-                        text_color: 0xFFFFFF
+                        text_color: $theme_text_primary_color
                         text_align: center
                     - label:
                         id: ha_setup_title
                         text: ""
                         text_font: $setup_title_font_id
-                        text_color: 0xFFFFFF
-                        width: $content_width
+                        text_color: $theme_text_primary_color
+                        width: 100%
                         text_align: center
                     - label:
                         id: ha_setup_instructions
                         text: ""
                         text_font: $setup_body_font_id
-                        text_color: 0xB0B0B0
-                        width: $content_width
+                        text_color: $theme_text_muted_color
+                        width: 100%
                         text_align: center
                     - label:
                         id: ha_setup_path
                         text: ""
                         text_font: $setup_body_font_id
-                        text_color: 0xFFFFFF
-                        width: $content_width
+                        text_color: $theme_text_primary_color
+                        width: 100%
                         text_align: center
+
+                    - button:
+                        id: ha_connection_warning_back
+                        hidden: true
+                        width: $setup_action_button_width
+                        height: $setup_action_button_height
+                        bg_color: $theme_setup_action_color
+                        radius: $setup_action_button_radius
+                        shadow_width: 0
+                        on_press:
+                          then:
+                            - if:
+                                condition:
+                                  lambda: |-
+                                    return id(ha_connection_warning_active) &&
+                                           id(espcontrol_app).display().target_source_is(
+                                               espcontrol::DisplayRequestSource::HA_CONNECTION);
+                                then:
+                                  - lambda: |-
+                                      if (auto *input = lv_indev_active()) lv_indev_wait_release(input);
+                                      id(ha_connection_warning).dismiss();
+                                  - script.execute: ha_connection_warning_clear
+                                  - script.execute: screensaver_wake
+                        widgets:
+                          - label:
+                              id: ha_connection_warning_back_label
+                              align: center
+                              text: ""
+                              text_font: $setup_body_font_id
+                              text_color: $theme_text_primary_color
 
 script:
   - id: ha_setup_text_refresh
     mode: restart
     then:
       - lambda: |-
+          if (id(ha_connection_warning_active)) {
+            lv_label_set_text(id(ha_setup_title), espcontrol_i18n_key("ha_disconnected_title"));
+            lv_label_set_text(id(ha_setup_instructions), espcontrol_i18n_key("ha_disconnected_instructions"));
+            lv_label_set_text(id(ha_setup_path), espcontrol_i18n_key("ha_disconnected_path"));
+            lv_label_set_text(id(ha_connection_warning_back_label), espcontrol_i18n_key("back"));
+            return;
+          }
           lv_label_set_text(id(ha_setup_title), espcontrol_i18n("Home Assistant"));
           lv_label_set_text(
               id(ha_setup_instructions),
               espcontrol_i18n("Add this device in Home Assistant\nto enable control"));
           lv_label_set_text(id(ha_setup_path), espcontrol_i18n("Settings > Devices & Services"));
+
+  - id: ha_connection_warning_show
+    mode: restart
+    then:
+      - globals.set:
+          id: ha_connection_warning_active
+          value: 'true'
+      - script.execute: setup_screen_dim_cancel
+      - lambda: |-
+          backlight_close_modals_for_display_takeover();
+          screensaver_pin_hide();
+          id(espcontrol_app).display().request(
+              espcontrol::DisplayRequestSource::HA_CONNECTION,
+              espcontrol::DisplayMode::SETUP_DIMMED);
+      - script.execute: display_mode_reconcile
+      - script.wait: display_mode_apply_transition
+      - if:
+          condition:
+            lambda: |-
+              return id(ha_connection_warning_active) &&
+                     id(espcontrol_app).display().target_source_is(
+                         espcontrol::DisplayRequestSource::HA_CONNECTION);
+          then:
+            - script.execute: clock_bar_hide
+            - script.execute: ha_setup_text_refresh
+            - lvgl.page.show: ha_setup_page
+
+  - id: ha_connection_warning_clear
+    mode: restart
+    then:
+      - script.stop: ha_connection_warning_show
+      - globals.set:
+          id: ha_connection_warning_active
+          value: 'false'
+      - lambda: |-
+          id(espcontrol_app).display().clear(
+              espcontrol::DisplayRequestSource::HA_CONNECTION);
+      - lvgl.widget.hide: ha_connection_warning_back
+      - script.execute: ha_setup_text_refresh
+      - if:
+          condition:
+            lambda: 'return lv_scr_act() == id(ha_setup_page)->obj;'
+          then:
+            - lvgl.page.show: main_page
+      - script.execute: display_mode_reconcile
+
+interval:
+  # Polling also handles a mismatch present at boot, when no authenticated
+  # Home Assistant client ever reaches the API connect/disconnect hooks.
+  - interval: 1s
+    then:
+      - lambda: |-
+          const bool connected = esphome::network::is_connected();
+          const bool configured = !id(button_order).state.empty();
+          const bool ha_subscribed = ha_api_state_connected();
+          const auto *scene = espcontrol::application_scene_navigation();
+          const bool local_relay = connected && configured && !ha_subscribed &&
+                                   scene && scene->has_local_relay_control();
+          const bool show = id(ha_connection_warning).update(
+              millis(), connected, configured, ha_subscribed, local_relay);
+          espcontrol::lvgl_flags::set<LV_OBJ_FLAG_HIDDEN>(
+              id(ha_connection_warning_back), !show || !local_relay);
+          if (show &&
+              (!id(ha_connection_warning_active) ||
+               (!id(ha_connection_warning_show).is_running() &&
+                lv_scr_act() != id(ha_setup_page)->obj)) &&
+              !alarm_display_takeover_active() &&
+              !id(espcontrol_app).display().takeover_active(
+                  espcontrol::DisplayTakeoverKind::CRITICAL)) {
+            id(ha_connection_warning_show).execute();
+          } else if (!show && id(ha_connection_warning_active)) {
+            id(ha_connection_warning_clear).execute();
+          }

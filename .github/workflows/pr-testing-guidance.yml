@@ -20,8 +20,9 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v7.0.0
+      - uses: actions/checkout@v7.0.1
         with:
+          path: source
           persist-credentials: false
 
       - name: Collect changed files
@@ -34,7 +35,7 @@ jobs:
             --jq '.[].filename' > changed-files.txt
 
       - name: Generate testing guidance
-        run: python3 scripts/pr_testing_guidance.py --changed-files changed-files.txt --output pr-testing-guidance.md
+        run: python3 source/scripts/pr_testing_guidance.py --changed-files changed-files.txt --output pr-testing-guidance.md
 
       - name: Add guidance to workflow summary
         run: cat pr-testing-guidance.md >> "$GITHUB_STEP_SUMMARY"

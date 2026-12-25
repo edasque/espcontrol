@@ -4,18 +4,25 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/string_ref.h"
+#include "esphome/core/version.h"
+#include "request_body_context.h"
 #include <esp_http_server.h>
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <list>
 #include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
-#ifdef USE_WEBSERVER
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 0)
+#include "esphome/components/web_server_base/stream_head.h"
+struct iovec;
+#elif defined(USE_WEBSERVER)
 #include "esphome/components/json/json_util.h"
 #include "esphome/components/web_server/list_entities.h"
 #endif
@@ -112,6 +119,11 @@ class AsyncWebServerRequest {
  public:
   ~AsyncWebServerRequest();
 
+  RequestBodyContext *body_context() const { return body_context_.get(); }
+  void set_body_context(std::unique_ptr<RequestBodyContext> context) {
+    body_context_ = std::move(context);
+  }
+
   http_method method() const { return static_cast<http_method>(this->req_->method); }
   static constexpr size_t URL_BUF_SIZE = CONFIG_HTTPD_MAX_URI_LEN + 1;  ///< Buffer size for url_to()
   /// Write URL (without query string) to buffer, returns StringRef pointing to buffer.
@@ -129,7 +141,7 @@ class AsyncWebServerRequest {
 #ifdef USE_WEBSERVER_AUTH
   bool authenticate(const char *username, const char *password) const;
   // NOLINTNEXTLINE(readability-identifier-naming)
-  void requestAuthentication(const char *realm = nullptr) const;
+  void requestAuthentication() const;
 #endif
 
   void redirect(const std::string &url);
@@ -158,12 +170,7 @@ class AsyncWebServerRequest {
     return res;
   }
   // NOLINTNEXTLINE(readability-identifier-naming)
-  AsyncWebServerResponse *beginResponse(int code, const char *content_type, const uint8_t *data,
-                                        const size_t data_size) {
-    auto *res = new AsyncWebServerResponseProgmem(this, data, data_size);  // NOLINT(cppcoreguidelines-owning-memory)
-    this->init_response_(res, code, content_type);
-    return res;
-  }
+  AsyncWebServerResponse *beginResponse(int code, const char *content_type, const uint8_t *data, size_t data_size);
   // NOLINTNEXTLINE(readability-identifier-naming)
   AsyncResponseStream *beginResponseStream(const char *content_type) {
     auto *res = new AsyncResponseStream(this);  // NOLINT(cppcoreguidelines-owning-memory)
@@ -185,12 +192,20 @@ class AsyncWebServerRequest {
   std::string arg(const char *name);
   std::string arg(const std::string &name) { return this->arg(name.c_str()); }
 
+#ifdef USE_WEBSERVER_OTA
+  /// Run cleanup when this request ends, including interrupted uploads.
+  void onDisconnect(std::function<void()> callback) { this->on_disconnect_ = std::move(callback); }
+#endif
+
   operator httpd_req_t *() const { return this->req_; }
   optional<std::string> get_header(const char *name) const;
+  /// Return the header length, 0 if absent, or SIZE_MAX if it does not fit.
+  size_t get_header_to(const char *name, std::span<char> buf) const;
   // NOLINTNEXTLINE(readability-identifier-naming)
   bool hasHeader(const char *name) const;
 
  protected:
+  std::unique_ptr<RequestBodyContext> body_context_;
   httpd_req_t *req_;
   AsyncWebServerResponse *rsp_{};
   // Use vector instead of map/unordered_map: most requests have 0-3 params, so linear search
@@ -200,9 +215,21 @@ class AsyncWebServerRequest {
   optional<std::string> find_query_value_(const char *name) const;
   std::vector<AsyncWebParameter *> params_;
   std::string post_query_;
+#ifdef USE_WEBSERVER_OTA
+  std::function<void()> on_disconnect_;
+#endif
+#ifdef USE_WEBSERVER_AUTH_DIGEST
+  mutable bool digest_nonce_stale_{false};
+  // A raw-body handler may authenticate once before receiving the body and
+  // again before applying it. Remember only the replay-ledger acceptance for
+  // this request; authenticate() still verifies the complete Digest response
+  // on every call.
+  mutable bool digest_nonce_accepted_for_request_{false};
+#endif
   AsyncWebServerRequest(httpd_req_t *req) : req_(req) {}
   AsyncWebServerRequest(httpd_req_t *req, std::string post_query) : req_(req), post_query_(std::move(post_query)) {}
-  void init_response_(AsyncWebServerResponse *rsp, int code, const char *content_type);
+  void init_response_(AsyncWebServerResponse *rsp, int code, const char *content_type,
+                      const char *etag = nullptr);
 };
 
 class AsyncWebHandler;
@@ -231,6 +258,7 @@ class AsyncWebServer {
   }
 
   httpd_handle_t get_server() { return this->server_; }
+  uint16_t get_port() const { return this->port_; }
 
  protected:
   uint16_t port_{};
@@ -238,6 +266,7 @@ class AsyncWebServer {
   static esp_err_t request_handler(httpd_req_t *r);
   static esp_err_t request_post_handler(httpd_req_t *r);
   esp_err_t request_handler_(AsyncWebServerRequest *request) const;
+  esp_err_t handle_raw_body_(httpd_req_t *r, const char *content_type);
   static void safe_close_with_shutdown(httpd_handle_t hd, int sockfd);
 #ifdef USE_WEBSERVER_OTA
   esp_err_t handle_multipart_upload_(httpd_req_t *r, const char *content_type);
@@ -256,17 +285,24 @@ class AsyncWebHandler {
   // NOLINTNEXTLINE(readability-identifier-naming)
   virtual void handleUpload(AsyncWebServerRequest *request, const std::string &filename, size_t index, uint8_t *data,
                             size_t len, bool final) {}
+  virtual void handleUploadAbort(AsyncWebServerRequest *request) {}
   // NOLINTNEXTLINE(readability-identifier-naming)
   virtual void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {}
+  virtual size_t maximumBodySize() const { return SIZE_MAX; }
+  virtual bool canReceiveBody(AsyncWebServerRequest *request) { return true; }
   // NOLINTNEXTLINE(readability-identifier-naming)
   virtual bool isRequestHandlerTrivial() const { return true; }
 };
 
-#ifdef USE_WEBSERVER
+#if defined(USE_WEBSERVER) && ESPHOME_VERSION_CODE < VERSION_CODE(2026, 12, 0)
 class AsyncEventSource;
 class AsyncEventSourceResponse;
 
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 10, 0)
+using message_generator_t = void(esphome::web_server::WebServer *, void *, json::JsonBuilder &);
+#else
 using message_generator_t = json::SerializationBuffer<>(esphome::web_server::WebServer *, void *);
+#endif
 
 /*
   This class holds a pointer to the source component that wants to publish a state event, and a pointer to a function
@@ -297,7 +333,8 @@ class AsyncEventSourceResponse {
   friend class AsyncEventSource;
 
  public:
-  bool try_send_nodefer(const char *message, const char *event = nullptr, uint32_t id = 0, uint32_t reconnect = 0);
+  bool try_send_nodefer(const char *message, size_t message_len, const char *event = nullptr, uint32_t id = 0,
+                        uint32_t reconnect = 0);
   void deferrable_send_state(void *source, const char *event_type, message_generator_t *message_generator);
   void loop();
 
@@ -306,19 +343,36 @@ class AsyncEventSourceResponse {
                            esphome::web_server::WebServer *ws);
 
   void deq_push_back_with_dedup_(void *source, message_generator_t *message_generator);
+  json::SerializationBuffer<> generate_state_json_(void *source, message_generator_t *message_generator);
   void process_deferred_queue_();
+  bool ready_to_send_() const { return fd_.load() != 0 && !close_requested_ && event_buffer_.empty(); }
   void process_buffer_();
+  void refresh_lru_();
+  static void refresh_lru_callback_(void *arg);
+  void close_();
+  static void close_callback_(void *arg);
 
   static void destroy(void *p);
   AsyncEventSource *server_;
   httpd_handle_t hd_{};
   std::atomic<int> fd_{};
   std::vector<DeferredEvent> deferred_queue_;
+  size_t deferred_head_{0};
+  // Bound listing and catch-up work per connection so the display can keep rendering.
+  static constexpr size_t MAX_STATES_PER_LOOP = 4;
   esphome::web_server::WebServer *web_server_;
   esphome::web_server::ListEntitiesIterator entities_iterator_;
   std::string event_buffer_{""};
-  size_t event_bytes_sent_;
+  size_t event_bytes_sent_{0};
   uint16_t consecutive_send_failures_{0};
+  uint32_t configuration_generation_{0};
+  bool configuration_generation_sent_{false};
+  bool close_requested_{false};
+  bool close_queued_{false};
+  std::atomic<bool> close_work_pending_{false};
+  std::atomic<bool> lru_work_pending_{false};
+  uint32_t last_lru_refresh_ms_{0};
+  static constexpr uint32_t LRU_REFRESH_INTERVAL_MS = 1000;
   static constexpr uint16_t MAX_CONSECUTIVE_SEND_FAILURES = 2500;  // ~20 seconds at 125Hz loop rate
 };
 
@@ -344,8 +398,13 @@ class AsyncEventSource : public AsyncWebHandler {
   // NOLINTNEXTLINE(readability-identifier-naming)
   void onConnect(connect_handler_t &&cb) { this->on_connect_ = std::move(cb); }
 
-  void try_send_nodefer(const char *message, const char *event = nullptr, uint32_t id = 0, uint32_t reconnect = 0);
+  void try_send_nodefer(const char *message, size_t message_len, const char *event = nullptr, uint32_t id = 0,
+                        uint32_t reconnect = 0);
   void deferrable_send_state(void *source, const char *event_type, message_generator_t *message_generator);
+  // ESPHome 2026.11 passes a detail flag instead of an event name.
+  void deferrable_send_state(void *source, bool detail_all, message_generator_t *message_generator) {
+    this->deferrable_send_state(source, detail_all ? "state_detail_all" : "state", message_generator);
+  }
   /// Returns true if there are sessions remaining (including pending cleanup).
   bool loop();
   bool empty() { return this->count() == 0; }
@@ -358,19 +417,116 @@ class AsyncEventSource : public AsyncWebHandler {
   // Linear search is faster than red-black tree overhead for this small dataset.
   // Only operations needed: add session, remove session, iterate sessions - no need for sorted order.
   std::vector<AsyncEventSourceResponse *> sessions_;
+  // ListEntitiesIterator calls back through the shared source synchronously.
+  // Only its owning session needs those details. Live changes still go to all sessions.
+  AsyncEventSourceResponse *listing_session_{nullptr};
   connect_handler_t on_connect_{};
   esphome::web_server::WebServer *web_server_;
 };
 #endif  // USE_WEBSERVER
 
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 0)
+using web_server_base::HttpHeader;
+using web_server_base::StallClock;
+
+/// A response that keeps its connection open and is written from the main loop, such as an event stream or
+/// an audio stream. Use it directly or derive from it. Call loop() and delete the object only through the type
+/// it was created as: subclasses hide loop() instead of overriding it, and the destructor is not virtual.
+///
+/// Lifecycle:
+///  1. Httpd task, inside handleRequest(): create it and call begin(), then hand the pointer to the main loop.
+///  2. Main loop: once is_attached() is true, write() may go through. Call loop() on every pass.
+///  3. Main loop: delete it once safe_to_delete() is true. httpd owns the socket throughout.
+class AsyncStreamResponse {
+ public:
+  /// Httpd task, once. Sends the status line (for example HTTPD_200), Content-Type, headers, the default headers
+  /// and body (a C string or null, sent as is), then makes this object the session context. A chunked response
+  /// passes {"Transfer-Encoding", "chunked"} as its first header and frames each chunk itself. On an HTTPS server
+  /// it answers 501 instead and the stream never attaches.
+  void begin(AsyncWebServerRequest *request, const char *status, const char *content_type,
+             std::span<const HttpHeader> headers, const char *body = nullptr);
+
+  /// Main loop. Non-blocking gather write. Returns the bytes accepted, which may be fewer than offered: the caller
+  /// keeps the rest and continues from there. 0 means the socket is full or not ours yet; -1 means the stream failed
+  /// and is closing. Refused writes for SEND_STALL_TIMEOUT_MS in a row also close it.
+  ssize_t write(struct iovec *iov, int iovcnt);
+  ssize_t write(const void *data, size_t len);
+  /// Main loop. Shuts the connection down through httpd; safe to call more than once.
+  void close();
+  /// Main loop, every pass. Keeps the session fresh in httpd's LRU and retries a pending close.
+  void loop();
+  /// Httpd task, from the server's close_fn: no write() reaches the socket after this returns.
+  static void socket_closing(httpd_handle_t hd, int fd);
+
+  /// httpd holds this response as the session context; begin() has sent the whole head by then.
+  bool is_attached() const { return this->owns_session_(this->fd_.load()); }
+  /// The client is still connected; httpd has not freed the session.
+  bool is_connected() const { return this->fd_.load() != 0; }
+  bool is_closing() const { return this->loop_flags_.close_requested; }
+  /// The socket fd, for log lines only
+  int log_id() const { return this->fd_.load(); }
+  /// The session is gone and no queued httpd work still references this object.
+  bool safe_to_delete() const {
+    return this->fd_.load() == 0 && !this->close_work_queued_.load(std::memory_order_acquire) &&
+           !this->lru_work_queued_.load(std::memory_order_acquire);
+  }
+
+  static constexpr uint32_t SEND_STALL_TIMEOUT_MS = 20000;
+
+ protected:
+  void process_close_();
+  static void close_session_work(void *arg);
+  void refresh_lru_();
+  static void refresh_lru_work(void *arg);
+  // httpd closes the socket before it clears the session, so this can still match a closed fd; write() also checks
+  // socket_closed_
+  bool owns_session_(int fd) const { return fd != 0 && httpd_sess_get_ctx(this->hd_, fd) == this; }
+  static void destroy(void *p);
+  // Starts the stall clock; once it has run SEND_STALL_TIMEOUT_MS, logs reason and closes. True when it closed.
+  bool stall_or_close_(const LogString *reason);
+
+#ifdef USE_WEBSERVER
+  bool panel_events_{false};
+  bool configuration_generation_sent_{false};
+  uint32_t configuration_generation_{0};
+#endif
+  httpd_handle_t hd_{};
+  std::atomic<int> fd_{};
+  // Runs while sends make no progress; a running clock keeps its start time
+  StallClock stall_;
+  uint32_t next_close_attempt_ms_{0};
+  uint32_t last_lru_refresh_ms_{0};
+  // Set on the main loop before queueing close work, cleared by the HTTPD-task callback when done.
+  std::atomic<bool> close_work_queued_{false};
+  std::atomic<bool> lru_work_queued_{false};
+  // Guarded by the stream send mutex
+  bool socket_closed_{false};
+  // Main-loop only; the HTTPD task never reads or writes these flags.
+  // One byte, so the stream's flags share a word on 32-bit targets
+  struct LoopFlags {
+    uint8_t close_requested : 1;
+    uint8_t close_retry_warning_logged : 1;
+    uint8_t reserved : 6;
+  } loop_flags_{};
+
+  static constexpr uint32_t CLOSE_RETRY_INTERVAL_MS = 250;
+  static constexpr uint32_t CLOSE_CONFIRM_INTERVAL_MS = 1000;
+  static constexpr uint32_t LRU_REFRESH_INTERVAL_MS = 1000;
+};
+
+#else
 struct HttpHeader {
   const char *name;
   const char *value;
 };
 
+#endif
+
 class DefaultHeaders {
   friend class AsyncWebServerRequest;
-#ifdef USE_WEBSERVER
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 0)
+  friend class AsyncStreamResponse;
+#elif defined(USE_WEBSERVER)
   friend class AsyncEventSourceResponse;
 #endif
 

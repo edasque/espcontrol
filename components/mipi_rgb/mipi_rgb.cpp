@@ -1,5 +1,7 @@
 #if defined(USE_ESP32_VARIANT_ESP32S3) || defined(USE_ESP32_VARIANT_ESP32P4)
 #include "mipi_rgb.h"
+#include "rgb_photo_blend.h"
+#include "esp_heap_caps.h"
 #include "esphome/core/gpio.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -8,6 +10,14 @@
 #include <driver/gpio.h>
 #include <esp_lcd_panel_rgb.h>
 #include <span>
+#if defined(USE_MIPI_RGB_DOUBLE_BUFFER) && !defined(CONFIG_FREERTOS_UNICORE)
+#include <esp_ipc.h>
+#endif
+#ifdef USE_ESP32_VARIANT_ESP32S3
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+#endif
 
 namespace esphome::mipi_rgb {
 
@@ -15,7 +25,6 @@ static const uint8_t DELAY_FLAG = 0xFF;
 
 // Maximum bytes to log for init commands (truncated if larger)
 static constexpr size_t MIPI_RGB_MAX_CMD_LOG_BYTES = 64;
-static constexpr uint8_t RGB_BOUNCE_BUFFER_ROWS = 20;
 static constexpr uint8_t MADCTL_MY = 0x80;     // Bit 7 Bottom to top
 static constexpr uint8_t MADCTL_MX = 0x40;     // Bit 6 Right to left
 static constexpr uint8_t MADCTL_MV = 0x20;     // Bit 5 Swap axes
@@ -129,12 +138,67 @@ void MipiRgb::setup() {
   this->common_setup_();
 }
 
+using RgbPanelConfigure = esp_err_t (*)(esp_lcd_panel_handle_t, void *);
+
+static esp_err_t setup_rgb_panel(const esp_lcd_rgb_panel_config_t &config, esp_lcd_panel_handle_t &handle,
+                                 RgbPanelConfigure configure, void *context) {
+  esp_err_t err = esp_lcd_new_rgb_panel(&config, &handle);
+  if (err != ESP_OK)
+    return err;
+  if (configure != nullptr)
+    err = configure(handle, context);
+  if (err == ESP_OK)
+    err = esp_lcd_panel_reset(handle);
+  if (err == ESP_OK)
+    err = esp_lcd_panel_init(handle);
+  if (err != ESP_OK) {
+    // Free the interrupts on the same core that allocated them.
+    esp_lcd_panel_del(handle);
+    handle = nullptr;
+  }
+  return err;
+}
+
+#ifdef USE_ESP32_VARIANT_ESP32S3
+struct RgbPanelSetup {
+  const esp_lcd_rgb_panel_config_t &config;
+  esp_lcd_panel_handle_t &handle;
+  RgbPanelConfigure configure;
+  void *context;
+  SemaphoreHandle_t done;
+  esp_err_t result;
+};
+
+static void setup_rgb_panel_task(void *arg) {
+  auto &setup = *static_cast<RgbPanelSetup *>(arg);
+  setup.result = setup_rgb_panel(setup.config, setup.handle, setup.configure, setup.context);
+  xSemaphoreGive(setup.done);
+  vTaskDelete(nullptr);
+}
+
+static esp_err_t setup_rgb_panel_on_core_0(const esp_lcd_rgb_panel_config_t &config,
+                                         esp_lcd_panel_handle_t &handle,
+                                         RgbPanelConfigure configure, void *context) {
+  // Allocate the LCD and DMA interrupts on core 0, away from LVGL and image decoding.
+  SemaphoreHandle_t done = xSemaphoreCreateBinary();
+  if (done == nullptr)
+    return ESP_ERR_NO_MEM;
+
+  RgbPanelSetup setup{config, handle, configure, context, done, ESP_ERR_NO_MEM};
+  if (xTaskCreatePinnedToCore(setup_rgb_panel_task, "rgb_lcd_init", 4096, &setup, 5, nullptr, 0) == pdPASS) {
+    xSemaphoreTake(done, portMAX_DELAY);
+  }
+  vSemaphoreDelete(done);
+  return setup.result;
+}
+#endif
+
 void MipiRgb::common_setup_() {
   esp_lcd_rgb_panel_config_t config{};
   config.flags.fb_in_psram = 1;
-  // Album-art redraws are full-screen and PSRAM-heavy. A larger internal bounce
-  // buffer gives the RGB DMA more headroom while JPEG decode/LVGL compete for PSRAM.
-  config.bounce_buffer_size_px = this->width_ * RGB_BOUNCE_BUFFER_ROWS;
+  // Zero selects direct framebuffer DMA; a positive count uses CPU-filled
+  // internal bounce buffers between PSRAM and the display peripheral.
+  config.bounce_buffer_size_px = this->width_ * this->bounce_buffer_rows_;
   config.num_fbs = 1;
   config.timings.h_res = this->width_;
   config.timings.v_res = this->height_;
@@ -169,22 +233,232 @@ void MipiRgb::common_setup_() {
     config.de_gpio_num = GPIO_NUM_NC;
   }
   config.pclk_gpio_num = static_cast<gpio_num_t>(this->pclk_pin_->get_pin());
-  esp_err_t err = esp_lcd_new_rgb_panel(&config, &this->handle_);
-  if (err == ESP_OK)
-    err = esp_lcd_panel_reset(this->handle_);
-  if (err == ESP_OK)
-    err = esp_lcd_panel_init(this->handle_);
+  this->panel_rotation_valid_ = false;
+#ifdef USE_ESP32_VARIANT_ESP32S3
+  auto setup = setup_rgb_panel_on_core_0;
+#else
+  auto setup = setup_rgb_panel;
+#endif
+  esp_err_t err = ESP_OK;
+#ifdef USE_MIPI_RGB_DOUBLE_BUFFER
+  if (this->double_buffered_) {
+    config.num_fbs = 2;
+    err = setup(config, this->handle_, configure_frame_buffers_, this);
+    if (err == ESP_OK) {
+      ESP_LOGCONFIG(TAG, "RGB double buffering enabled");
+    } else {
+      ESP_LOGW(TAG, "Double buffering unavailable (%s); using one framebuffer", esp_err_to_name(err));
+      this->double_buffered_ = false;
+      config.num_fbs = 1;
+    }
+  }
+  if (!this->double_buffered_)
+#endif
+    err = setup(config, this->handle_, nullptr, nullptr);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "lcd setup failed: %s", esp_err_to_name(err));
     this->mark_failed(LOG_STR("lcd setup failed"));
+    return;
   }
   ESP_LOGCONFIG(TAG, "MipiRgb setup complete: pclk=%" PRIu32 "Hz bounce_rows=%u", this->pclk_frequency_,
-                RGB_BOUNCE_BUFFER_ROWS);
+                this->bounce_buffer_rows_);
 }
 
+#ifdef USE_MIPI_RGB_DOUBLE_BUFFER
+esp_err_t MipiRgb::configure_frame_buffers_(esp_lcd_panel_handle_t panel, void *context) {
+  auto *display = static_cast<MipiRgb *>(context);
+  void *front = nullptr;
+  void *back = nullptr;
+  auto err = esp_lcd_rgb_panel_get_frame_buffer(panel, 2, &front, &back);
+  if (err != ESP_OK)
+    return err;
+
+  const size_t bytes = display->width_ * display->height_ * sizeof(uint16_t);
+  std::memset(front, 0, bytes);
+  std::memset(back, 0, bytes);
+  display->frames_.reset(static_cast<uint16_t *>(front), static_cast<uint16_t *>(back),
+                         display->width_, display->height_);
+  display->frame_done_ = xSemaphoreCreateBinaryStatic(&display->frame_done_storage_);
+  esp_lcd_rgb_panel_event_callbacks_t callbacks{};
+  display->frame_isr_core_ = xPortGetCoreID();
+  callbacks.on_frame_buf_complete = frame_complete_;
+  return esp_lcd_rgb_panel_register_event_callbacks(panel, &callbacks, context);
+}
+
+bool IRAM_ATTR MipiRgb::frame_complete_(esp_lcd_panel_handle_t,
+                                       const esp_lcd_rgb_panel_event_data_t *, void *context) {
+  auto *display = static_cast<MipiRgb *>(context);
+  BaseType_t woken = pdFALSE;
+  xSemaphoreGiveFromISR(display->frame_done_, &woken);
+  return woken == pdTRUE;
+}
+
+void MipiRgb::begin_frame() {
+  if (this->double_buffered_ && !this->is_failed()) this->frame_active_ = true;
+}
+
+void MipiRgb::submit_frame_(void *context) {
+  auto &submission = *static_cast<FrameSubmission *>(context);
+  auto *display = submission.display;
+  submission.result = esp_lcd_panel_draw_bitmap(display->handle_, 0, 0, display->width_, display->height_,
+                                                submission.pixels);
+  // The bounce ISR runs on this core. A callback from before the switch can
+  // finish before this drain, but it cannot straddle it.
+  xSemaphoreTake(display->frame_done_, 0);
+}
+
+uint32_t MipiRgb::frame_completion_timeout_ms_() const {
+  const uint64_t horizontal = this->width_ + this->hsync_pulse_width_ +
+                              this->hsync_back_porch_ + this->hsync_front_porch_;
+  const uint64_t vertical = this->height_ + this->vsync_pulse_width_ +
+                            this->vsync_back_porch_ + this->vsync_front_porch_;
+  const uint64_t frame_ms = (horizontal * vertical * 1000 + this->pclk_frequency_ - 1) / this->pclk_frequency_;
+  // Allow two full scan periods plus margin for clock rounding and scheduler ticks.
+  return 2 * frame_ms + 20;
+}
+
+void MipiRgb::end_frame() {
+  if (!this->frame_active_ || this->is_failed()) return;
+  this->frame_active_ = false;
+  if (this->pending_photo_duration_ms_ && (this->photo_to_ ? this->photo_target_.dirty() : this->frames_.dirty())) {
+    this->photo_duration_ms_ = this->pending_photo_duration_ms_;
+    this->pending_photo_duration_ms_ = 0;
+    this->start_photo_fade_();
+  }
+  if (this->photo_to_) {
+    this->photo_target_.reset(this->photo_to_, this->photo_to_, this->width_, this->height_);
+    return;
+  }
+  if (this->frames_.dirty()) this->present_frame_();
+}
+
+void MipiRgb::present_frame_() {
+  FrameSubmission submission{this, this->frames_.prepare_present()};
+#ifndef CONFIG_FREERTOS_UNICORE
+  if (xPortGetCoreID() != this->frame_isr_core_) {
+    // Submit and discard old signals on the interrupt core. Wait for the new
+    // signal on the application core, since blocking inside an IPC task is unsafe.
+    auto err = esp_ipc_call_blocking(this->frame_isr_core_, submit_frame_, &submission);
+    if (err != ESP_OK)
+      submission.result = err;
+  } else
+#endif
+  {
+    submit_frame_(&submission);
+  }
+  if (submission.result != ESP_OK) {
+    this->mark_failed(LOG_STR("Could not present RGB frame"));
+    return;
+  }
+  if (xSemaphoreTake(this->frame_done_, pdMS_TO_TICKS(this->frame_completion_timeout_ms_())) != pdTRUE) {
+    this->mark_failed(LOG_STR("RGB frame completion timed out"));
+    return;
+  }
+  this->frames_.complete();
+#ifdef ESPCONTROL_S3_SCREEN_CAPTURE
+  this->frame_presented_ = true;
+#endif
+}
+
+void MipiRgb::screensaver_photo_ready(bool cached, bool animated, bool crossfade, uint16_t duration_ms) {
+  if (animated || !crossfade || duration_ms == 0) {
+    this->reset_screensaver_photo();
+    this->still_photo_visible_ = !animated;
+    return;
+  }
+  if (this->still_photo_visible_ && !cached && this->double_buffered_ && !this->is_failed())
+    this->pending_photo_duration_ms_ = duration_ms;
+  this->still_photo_visible_ = true;
+}
+
+void MipiRgb::start_photo_fade_() {
+  const size_t bytes = this->width_ * this->height_ * sizeof(uint16_t);
+  if (!this->photo_to_) {
+    constexpr size_t reserve = 96 * 1024;
+    constexpr auto caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    if (heap_caps_get_free_size(caps) < 2 * bytes + reserve) {
+      ESP_LOGW(TAG, "Insufficient PSRAM for photo crossfade");
+      return;
+    }
+    this->photo_from_ = static_cast<uint16_t *>(heap_caps_malloc(bytes, caps));
+    this->photo_to_ = static_cast<uint16_t *>(heap_caps_malloc(bytes, caps));
+    if (!this->photo_from_ || !this->photo_to_) {
+      this->release_photo_fade_();
+      ESP_LOGW(TAG, "Could not allocate photo crossfade snapshots");
+      return;
+    }
+    // Both snapshots already include the panel rotation, dimming and overlays.
+    std::memcpy(this->photo_to_, this->frames_.prepare_present(), bytes);
+  }
+  // A newer slide can interrupt a fade. Start from what the LCD is actually scanning.
+  std::memcpy(this->photo_from_, this->frames_.front(), bytes);
+  this->photo_started_ = this->photo_last_present_ = millis();
+  this->photo_max_gap_ = this->photo_frames_ = 0;
+  this->photo_loop_.start();
+}
+
+void MipiRgb::draw_photo_fade_() {
+  const uint32_t duration = this->photo_duration_ms_;
+  const uint32_t elapsed = millis() - this->photo_started_;
+  const size_t pixels = this->width_ * this->height_;
+  uint16_t *out = this->frames_.overwrite_full_frame();
+  if (elapsed >= duration) {
+    std::memcpy(out, this->photo_to_, pixels * sizeof(*out));
+  } else {
+    const uint32_t weight = std::clamp<uint32_t>((elapsed * 32 + duration / 2) / duration, 1, 31);
+    blend_photo_frame(this->photo_from_, this->photo_to_, out, pixels, weight);
+  }
+  this->present_frame_();  // Waits for scanout before recycling either LCD buffer.
+  if (this->is_failed()) {
+    this->release_photo_fade_();
+    return;
+  }
+  const uint32_t now = millis();
+  this->photo_max_gap_ = std::max(this->photo_max_gap_, now - this->photo_last_present_);
+  this->photo_last_present_ = now;
+  ++this->photo_frames_;
+  if (elapsed >= duration) {
+    ESP_LOGI(TAG, "Photo crossfade: %u frames in %u ms, longest gap %u ms",
+             (unsigned) this->photo_frames_, (unsigned) (now - this->photo_started_), (unsigned) this->photo_max_gap_);
+    this->release_photo_fade_();
+  }
+}
+
+void MipiRgb::release_photo_fade_() {
+  this->photo_loop_.stop();
+  this->photo_target_.reset(nullptr, nullptr, 0, 0);
+  heap_caps_free(this->photo_from_);
+  heap_caps_free(this->photo_to_);
+  this->photo_from_ = this->photo_to_ = nullptr;
+}
+
+void MipiRgb::reset_screensaver_photo() {
+  this->still_photo_visible_ = false;
+  this->pending_photo_duration_ms_ = 0;
+  if (!this->photo_to_) return;
+  // Restore LVGL's logical base for subsequent partial updates.
+  const size_t bytes = this->width_ * this->height_ * sizeof(uint16_t);
+  std::memcpy(this->frames_.overwrite_full_frame(), this->photo_to_, bytes);
+  this->release_photo_fade_();
+  if (!this->frame_active_ && !this->is_failed()) this->present_frame_();
+}
+
+#ifdef ESPCONTROL_S3_SCREEN_CAPTURE
+bool MipiRgb::copy_presented_frame(uint8_t *output, size_t size) const {
+  const size_t frame_size = this->width_ * this->height_ * sizeof(uint16_t);
+  if (this->is_failed() || !this->frame_presented_ || size != frame_size)
+    return false;
+  std::memcpy(output, this->frames_.front(), frame_size);
+  return true;
+}
+#endif
+
+#endif
+
 void MipiRgb::loop() {
-  // The ESP-IDF RGB driver already restarts on real DMA underflow when needed.
-  // Continuously requesting restarts can cause visible one-frame shifts and flicker.
+#ifdef USE_MIPI_RGB_DOUBLE_BUFFER
+  if (this->photo_to_ && !this->frame_active_ && !this->is_failed()) this->draw_photo_fade_();
+#endif
 }
 
 void MipiRgb::update() {
@@ -208,7 +482,7 @@ void MipiRgb::update() {
   int w = this->x_high_ - this->x_low_ + 1;
   int h = this->y_high_ - this->y_low_ + 1;
   this->write_to_display_(this->x_low_, this->y_low_, w, h, reinterpret_cast<const uint8_t *>(this->buffer_),
-                          this->x_low_, this->y_low_, this->width_ - w - this->x_low_);
+                          this->x_low_, this->y_low_, this->width_ - w - this->x_low_, true);
   // invalidate watermarks
   this->x_low_ = this->width_;
   this->y_low_ = this->height_;
@@ -216,23 +490,71 @@ void MipiRgb::update() {
   this->y_high_ = 0;
 }
 
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 11, 0)
+void MipiRgb::draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr,
+                                   display::ColorBitness bitness, bool big_endian, int x_offset, int y_offset, int x_pad) {
+#else
 void MipiRgb::draw_pixels_at(int x_start, int y_start, int w, int h, const uint8_t *ptr, display::ColorOrder order,
                              display::ColorBitness bitness, bool big_endian, int x_offset, int y_offset, int x_pad) {
+#endif
   if (w <= 0 || h <= 0 || this->is_failed())
     return;
   // if color mapping is required, pass the buck.
   // note that endianness is not considered here - it is assumed to match!
   if (bitness != display::COLOR_BITNESS_565) {
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 11, 0)
+    Display::draw_pixels_internal(x_start, y_start, w, h, ptr, bitness, big_endian, x_offset, y_offset, x_pad);
+#else
     Display::draw_pixels_at(x_start, y_start, w, h, ptr, order, bitness, big_endian, x_offset, y_offset, x_pad);
+#endif
     this->write_to_display_(x_start, y_start, w, h, reinterpret_cast<const uint8_t *>(this->buffer_), x_start, y_start,
-                            this->width_ - w - x_start);
+                            this->width_ - w - x_start, true);
   } else {
     this->write_to_display_(x_start, y_start, w, h, ptr, x_offset, y_offset, x_pad);
   }
 }
 
+bool MipiRgb::apply_panel_rotation_(display::DisplayRotation rotation) {
+  if (this->panel_rotation_valid_ && this->panel_rotation_ == rotation)
+    return true;
+  const bool swap_xy = rotation == display::DISPLAY_ROTATION_90_DEGREES ||
+                       rotation == display::DISPLAY_ROTATION_270_DEGREES;
+  const bool mirror_x = rotation == display::DISPLAY_ROTATION_90_DEGREES ||
+                        rotation == display::DISPLAY_ROTATION_180_DEGREES;
+  const bool mirror_y = rotation == display::DISPLAY_ROTATION_180_DEGREES ||
+                        rotation == display::DISPLAY_ROTATION_270_DEGREES;
+  // IDF folds this transform into its existing copy to the RGB framebuffer.
+  // LVGL therefore needs neither a rotation buffer nor a second PSRAM copy.
+  auto err = esp_lcd_panel_swap_xy(this->handle_, swap_xy);
+  if (err == ESP_OK)
+    err = esp_lcd_panel_mirror(this->handle_, mirror_x, mirror_y);
+  if (err != ESP_OK) {
+    this->panel_rotation_valid_ = false;
+    ESP_LOGE(TAG, "RGB framebuffer rotation failed: %s", esp_err_to_name(err));
+    return false;
+  }
+  this->panel_rotation_ = rotation;
+  this->panel_rotation_valid_ = true;
+  return true;
+}
+
 void MipiRgb::write_to_display_(int x_start, int y_start, int w, int h, const uint8_t *ptr, int x_offset, int y_offset,
-                                int x_pad) {
+                                int x_pad, bool pre_rotated) {
+#ifdef USE_MIPI_RGB_DOUBLE_BUFFER
+  if (this->double_buffered_) {
+    const bool standalone = !this->frame_active_;
+    if (standalone) this->begin_frame();
+    const auto rotation = pre_rotated ? FrameRotation::NONE : static_cast<FrameRotation>(this->rotation_);
+    auto &destination = this->photo_to_ ? this->photo_target_ : this->frames_;
+    if (!destination.write(x_start, y_start, w, h, ptr, x_offset, y_offset, x_pad, rotation))
+      ESP_LOGW(TAG, "Invalid buffered RGB draw area");
+    if (standalone) this->end_frame();
+    return;
+  }
+#endif
+  // The pixel-at-a-time fallback already writes physical coordinates.
+  if (!this->apply_panel_rotation_(pre_rotated ? display::DISPLAY_ROTATION_0_DEGREES : this->rotation_))
+    return;
   esp_err_t err = ESP_OK;
   auto stride = (x_offset + w + x_pad) * 2;
   ptr += y_offset * stride + x_offset * 2;  // skip to the first pixel

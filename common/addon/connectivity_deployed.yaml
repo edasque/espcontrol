@@ -11,39 +11,43 @@ wifi:
   on_connect:
     - script.execute: network_status_refresh
     - script.execute: ntp_servers_apply_after_network
+    - lambda: 'id(espcontrol_app).home_assistant_endpoint().request_discovery();'
     - script.stop: wifi_reconnect_flow
-    - script.stop: setup_screen_dim
+    - script.execute: display_mode_reconcile
+    - script.execute: setup_screen_dim_cancel
     - lambda: |-
         ESP_LOGI("connectivity", "WiFi connected (%lu ms)", millis());
         lv_label_set_text(id(loading_status_label), espcontrol_i18n("Connected"));
     - delay: 200ms
     - if:
         condition:
-          lambda: 'return ha_api_state_connected();'
+          wifi.connected:
         then:
-          - script.execute: navigate_after_api
-        else:
           - if:
               condition:
-                lambda: 'return id(button_order).state.empty();'
+                lambda: 'return ha_api_state_connected();'
               then:
-                - script.execute: clock_bar_hide
-                - lvgl.page.show: ha_setup_page
-                - script.execute: setup_screen_dim
+                - script.execute: navigate_after_api
               else:
-                - script.execute: ha_reconnect_flow
+                - if:
+                    condition:
+                      lambda: 'return id(button_order).state.empty();'
+                    then:
+                      - script.execute: clock_bar_hide
+                      - lvgl.page.show: ha_setup_page
+                      - script.execute: setup_screen_dim
+                    else:
+                      - script.execute: navigate_after_api
   on_disconnect:
     - script.execute: network_status_refresh
+    - lambda: |-
+        id(cover_art_home_assistant_client_address).clear();
+        id(cover_art_resolve_home_assistant_base_url).execute();
     - if:
         condition:
           lambda: 'return !id(boot_grace_period);'
         then:
           - script.execute: wifi_reconnect_flow
-
-api:
-  on_client_connected:
-    - script.stop: ha_reconnect_flow
-    - script.execute: ha_restore_after_api
 
 script:
   - id: ha_restore_after_api
@@ -51,7 +55,7 @@ script:
     then:
       - if:
           condition:
-            lambda: 'return ha_api_connected();'
+            lambda: 'return ha_api_connected() && !id(ha_connection_warning_active);'
           then:
             - if:
                 condition:
@@ -61,25 +65,11 @@ script:
                       condition:
                         lambda: 'return id(button_order).state.empty();'
                       then:
-                        - script.stop: setup_screen_dim
+                        - script.execute: setup_screen_dim_cancel
                         - script.execute: clock_bar_hide
                         - lvgl.page.show: ha_actions_page
                       else:
                         - script.execute: navigate_after_api
-                else:
-                  - script.execute: navigate_after_api
-
-  - id: wifi_show_reconnecting
-    mode: restart
-    then:
-      - script.execute: clock_bar_hide
-      - lambda: |-
-          lv_label_set_text(id(wifi_setup_title), espcontrol_i18n("WiFi Disconnected"));
-          lv_label_set_text(
-              id(wifi_setup_instructions),
-              espcontrol_i18n("Trying to reconnect\nto your saved network"));
-      - lvgl.page.show: wifi_setup_page
-      - script.execute: setup_screen_dim
 
   - id: wifi_show_hotspot_setup
     mode: restart
@@ -93,46 +83,24 @@ script:
       - lvgl.page.show: wifi_setup_page
       - script.execute: setup_screen_dim
 
-  - id: wifi_reconnect_flow
-    mode: restart
-    then:
-      - delay: 60s
-      - if:
-          condition:
-            not:
-              wifi.connected:
-          then:
-            - script.execute: wifi_show_reconnecting
-
-  - id: ha_reconnect_flow
-    mode: restart
-    then:
-      - delay: 5s
-      - if:
-          condition:
-            and:
-              - wifi.connected:
-              - lambda: 'return !ha_api_state_connected();'
-          then:
-            - script.execute: clock_bar_hide
-            - lambda: |-
-                lv_label_set_text(id(ha_setup_title), espcontrol_i18n("Trying to connect to Home Assistant"));
-                lv_label_set_text(id(ha_setup_instructions), espcontrol_i18n("If this persists, check your server for issues"));
-                lv_label_set_text(id(ha_setup_path), "");
-            - lvgl.page.show: ha_setup_page
-            - script.execute: setup_screen_dim
-
   - id: navigate_after_api
     mode: restart
     then:
-      - script.stop: setup_screen_dim
+      - script.execute: setup_screen_dim_cancel
+      - wait_until:
+          condition:
+            lambda: 'return !espcontrol::pooled_application_selected() || espcontrol_navigation_ready();'
       - if:
           condition:
-            lambda: 'return !id(button_order).state.empty();'
+            lambda: 'return espcontrol::application_grid_configured(!id(button_order).state.empty());'
           then:
+            - wait_until:
+                condition:
+                  lambda: |-
+                    return id(espcontrol_app).display().target_mode_is(
+                        espcontrol::DisplayMode::ACTIVE);
             - lvgl.page.show: main_page
-            - script.execute: clock_bar_apply
-            - script.execute: screensaver_idle_check
+            - script.execute: display_active_finalize
           else:
             - lambda: |-
                 auto ips = wifi::global_wifi_component->get_ip_addresses();

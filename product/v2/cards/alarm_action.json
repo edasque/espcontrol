@@ -1,0 +1,26 @@
+{
+  "options": [
+    {"name": "supporting_information", "label": "Supporting Information", "kind": "choice", "values": ["off", "status"], "defaultValue": "off", "omitDefault": true}
+  ],
+  "label": "Alarm",
+  "allowInSubpage": true,
+  "pickerKey": "alarm",
+  "domains": ["alarm_control_panel"],
+  "normalization": {
+    "fields": {
+      "entity": { "policy": "keep" },
+      "label": { "policy": "hook", "hook": "normalize_security_fields" },
+      "icon": { "policy": "hook", "hook": "normalize_security_fields" },
+      "icon_on": { "policy": "default", "value": "Auto" },
+      "sensor": { "policy": "hook", "hook": "normalize_security_fields" },
+      "unit": { "policy": "clear" }, "type": { "policy": "default", "value": "alarm_action" },
+      "precision": { "policy": "clear" },
+      "options": { "policy": "hook", "hook": "normalize_security_options" }
+    },
+    "unknownOptions": "drop", "canonicalOptionOrder": ["supporting_information"], "optionHook": "normalize_security_options"
+  },
+  "default": {
+    "entity": "", "label": "Arm Away", "icon": "Shield Lock", "icon_on": "Auto",
+    "sensor": "away", "unit": "", "type": "alarm_action", "precision": "", "options": ""
+  }
+}

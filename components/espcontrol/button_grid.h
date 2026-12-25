@@ -31,29 +31,69 @@
 
 // Public compatibility include. Device YAML includes this file, while the
 // implementation is split into focused headers below for easier review.
+#include "button_grid_limits.h"
+#include "button_grid_string.h"
+#include "display_text.h"
+
 #include "button_grid_ha.h"
+#include "ha_connection_warning.h"
 #include "button_grid_config.h"
 #include "button_grid_style.h"
+#include "button_grid_continuous_corners.h"
+#include "theme_runtime_tree.h"
 #include "button_grid_card_runtime.h"
 #include "button_grid_layout.h"
+#include "button_grid_touch.h"
 #include "button_grid_display.h"
 #include "button_grid_cards.h"
 #include "button_grid_modal.h"
 #include "button_grid_subscriptions.h"
 #include "button_grid_vacuum.h"
 #include "button_grid_lawn_mower.h"
+#include "button_grid_timer.h"
+#include "button_grid_flights.h"
 #include "button_grid_actions.h"
+#include "button_grid_media_group.h"
+#include "button_grid_media_slider_lifecycle.h"
 #include "button_grid_sliders.h"
 #include "button_grid_fan.h"
 #include "button_grid_climate.h"
 #include "button_grid_confirm.h"
 #include "button_grid_option_select.h"
-#include "button_grid_todo.h"
-#include "network_status.h"
+#include "battery_status.h"
 #include "button_grid_media.h"
 #include "button_grid_ha_calendar.h"
 #include "button_grid_subpages.h"
+#include "network_status.h"
 #include "button_grid_alarm.h"
+#include "screensaver_pin_ui.h"
 #include "button_grid_navigation.h"
+#include "theme_runtime_ui.h"
 #include "button_grid_solar.h"
 #include "button_grid_grid.h"
+
+#include "button_grid_remote_modal.h"
+#include "button_grid_navigation_receipt.h"
+
+// Compiled adapter; production selection waits for complete renderer parity.
+#include "page_climate_modal.h"
+#include "page_light_cover_modal.h"
+
+#include "page_ha_forecast_requests.h"
+#include "page_ha_calendar_requests.h"
+#include "page_ha_media_transport.h"
+
+#include "page_weather_modal.h"
+
+#include "page_media_volume_modal.h"
+
+#include "page_media_control_modal.h"
+
+#include "page_fan_control_modal.h"
+#include "page_fan_preset_modal.h"
+#include "page_option_select_modal.h"
+#include "page_esphome_local_sensor_provider.h"
+#include "page_internal_relay_provider.h"
+
+#include "page_native_modal_bank.h"
+#include "editable_clock_bar.h"

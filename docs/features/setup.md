@@ -1,102 +1,95 @@
 ---
-title: EspControl Screen Setup
-description:
-  How to use the built-in web page to configure cards, icons, display settings, screensaver, and brightness on your EspControl panel.
+title: "Configure Your EspControl Device"
+description: Open your EspControl device in a browser and use Layout, Screen, and System to set up cards, display behaviour, and device preferences.
 ---
 
-# Setting Up Your Device's Screen
+# Configure Your Device
 
-Your EspControl panel has a built-in web page where you can set everything up. Open it by typing the panel's address into any browser on your phone or computer.
+Your panel has a built-in setup page. Open its IP address or `.local` address in a browser on your phone or computer connected to the same network.
 
-![Screen setup page](/images/screen-setup.png)
+Find the address on the panel's first-time setup screen, in your router's device list, or in Home Assistant under **Settings > Devices & services > ESPHome**. On a configured panel, tap the connectivity icon in the top bar to see its IP address and firmware version.
 
-![Webserver card grid with examples of lights, climate, media, weather, covers, locks, actions, sensors, and date cards](/images/webserver-card-gallery.png)
+## Choose the Right Tab
 
-::: tip Finding the address
-The address is shown on the display screen when no cards are configured yet. You can also find it in your router's connected devices list, or in Home Assistant under **Settings > Devices & Services > ESPHome**.
-:::
+The documentation follows the tabs on your device:
 
-### Adding a Card
-
-Tap any empty space in the grid (shown as a dashed outline with a **+** icon). A settings panel appears below the preview where you configure the card:
-
-![Card settings panel](/images/button-settings.png)
-
-![Light card settings panel showing card type, entity, label, and icon fields](/images/settings-panel-light-card.png)
-
-![Switch card showing a Heater icon](/images/card-toggle.png)
-
-The setup page uses these card names and grouped modes on the device. For a quick comparison, see the [Card Types overview](/card-types/).
-
-| Type | What it does | Needs an entity? |
+| Tab | Use it to | Start here |
 |---|---|---|
-| **[Switch](/card-types/switches)** | Controls a Home Assistant entity and shows its on/off state. This is the default card type. | Yes |
-| **[Lights](/card-types/lights)** | Controls a light as a full control popup, switch, brightness slider, or colour temperature slider. | Yes, as a light entity |
-| **[Action](/card-types/actions)** | Runs a one-tap Home Assistant scene, script, button, helper action, Option Select picker, or local panel action. | Depends on the selected action |
-| **[Option Select](/card-types/option-select)** | Opens a live `select` or `input_select` option list through the Action card. | Yes, as a select entity |
-| **[Webhook](/card-types/webhooks)** | Calls an HTTP URL directly from the panel for other automation platforms and webhook services. | URL |
-| **[Trigger](/card-types/buttons)** | Fires an event to Home Assistant for use in automations. | No |
-| **[Sensor](/card-types/sensors)** | Shows a live numeric reading, text state, or icon state from Home Assistant or a local device sensor. | Yes for Home Assistant, local sensor key for Local Sensor source |
-| **[Doors & Windows](/card-types/doors-windows)** | Shows a door or window contact sensor with open and closed icons. | Yes, as **Sensor Entity** |
-| **[Presence](/card-types/presence)** | Shows whether a person, room, or motion sensor is active. | Yes, as **Sensor Entity** |
-| **[Slider](/card-types/sliders)** | Controls light brightness or fan speed with a draggable fill bar. | Yes |
-| **[Fans](/card-types/fans)** | Controls supported fan switch, speed, oscillation, direction, and preset features. | Yes, as a fan entity |
-| **[Vacuum](/card-types/vacuum)** | Shows vacuum status or controls start/stop, dock, pause/resume, spot clean, locate, and clean area. | Yes, as a vacuum entity |
-| **[Lawn Mower](/card-types/lawn-mower)** | Shows mower status or controls start mowing, dock, and pause/resume. | Yes, as a lawn mower entity |
-| **[Cover](/card-types/covers)** | Controls blinds, shutters, and similar cover entities with a full control popup, slider, or tap action. | Yes |
-| **[Garage Door](/card-types/garage-doors)** | Controls a garage door cover entity with an open/close tap action. | Yes |
-| **[Lock](/card-types/locks)** | Locks, unlocks, or toggles a Home Assistant lock entity. | Yes |
-| **[Alarm](/card-types/alarms)** | Arms, disarms, or shows a Home Assistant alarm control panel. | Yes, as an alarm control panel entity |
-| **[Date & Time](/card-types/calendar)** | Shows the local clock, date, date and time, or a world clock. | No |
-| **[Weather](/card-types/weather)** | Shows the current condition or today's/tomorrow's forecast from a weather entity. | Yes, as **Weather Entity** |
-| **[Media](/card-types/media)** | Controls playback, volume, track position, or now-playing details for a media player. | Yes, as a media player entity |
-| **[Climate](/card-types/climate)** | Controls a Home Assistant thermostat or HVAC entity. | Yes, as a climate entity |
-| **[Internal Switches](/card-types/internal-relays)** | Controls a built-in relay locally on panels that have relay hardware. | Choose a relay |
-| **[Screen Lock](/card-types/screen-lock)** | Locks and unlocks local touchscreen controls on the panel. | No |
-| **[Subpage](/features/subpages)** | Opens a folder-like page of extra cards. | No |
+| **Layout** | Add, arrange, resize, and edit cards and subpages. | [First controls](#set-up-your-first-controls) |
+| **Screen** | Change appearance, brightness, rotation, and sleep behaviour. | [Appearance](/features/appearance), [Display](/settings/display), [Sleep & Schedule](/settings/sleep) |
+| **System** | Set language and time, rename the panel, back up, and update firmware. | [System settings](/settings/system) |
 
-For cards that use Home Assistant, enter the entity name from Home Assistant in the **Entity** field, such as `light.living_room`, `switch.garden_lights`, `scene.movie_mode`, or `weather.forecast_home`. Some card types use a more specific label, such as **Sensor Entity**, **Weather Entity**, or **Climate Entity**. You can find entity names under **Settings > Devices & Services** in Home Assistant.
+<span id="adding-a-card"></span>
+<span id="active-switch-display"></span>
+<span id="layout-settings"></span>
 
-Some card names group several related controls together. **Lights** contains All Controls, Switch, Brightness, and Colour Temperature options. **Fans** contains Switch, Speed, Oscillation, Direction, and Preset options. **Action** contains scene, script, helper, Option Select, and Local Action modes. **Sensor** contains Home Assistant and Local Sensor sources. **Vacuum** contains Status, Start / Stop, Dock, Pause / Resume, Spot Clean, Locate, and Clean Area options. **Lawn Mower** contains Status, Start Mowing, Dock, and Pause / Resume options. **Cover** contains All Controls, Position, Tilt, Toggle, Open, Close, Stop, and Set Position options. **Alarm** contains Combined Control, Arm Away, Arm Home, Arm Night, Arm Vacation, and Disarm options. **Date & Time** contains Clock, Date, Time & Date, and World Clock options.
+## Set Up Your First Controls
 
-For the generated list of current card domains, subpage support, grouping, and options, see the [Card Capability Reference](/generated/cards/capabilities).
+1. [Install EspControl](/getting-started/install) and add the panel to Home Assistant.
+2. [Enable Home Assistant actions](/getting-started/home-assistant-actions) so the panel can control devices.
+3. Open **Layout**, select an empty **+** slot, and choose **Lights** or **Switch**.
+4. Enter your Home Assistant entity ID, such as `light.kitchen`, and choose a label and icon. Browse the [Icon Gallery](/reference/icons) for the available choices.
+5. Choose **Apply Configuration**, wait for the panel to reconnect, then tap the card on the physical screen to check it works.
 
-Most cards also let you choose an icon and set a label. If the label is left blank, the panel uses the friendly name from Home Assistant when it can.
+Use the [card guide](/card-types/) to choose other controls, or [Subpages](/features/subpages) to group them into rooms and pages.
 
-### Active Switch Display
+<span id="add-or-edit-a-card"></span>
 
-Each [Switch](/card-types/switches) card has separate **Off Icon** and **On Icon** settings. The on icon is used while the entity is active.
+## Edit a Card
 
-You can also turn on **Active Display**:
+Select an existing card and choose **Edit** to change its entity, label, icon, or available controls. Find entity IDs under **Settings > Devices & services** in Home Assistant; some cards use a specific field such as **Sensor Entity** or **Weather Entity**. A blank label uses the Home Assistant friendly name where available.
 
-- **Numeric** — show a live reading instead of the icon, for example temperature, power usage, or a percentage. Pick the **Sensor Entity**, **Unit**, and **Unit Precision**.
-- **Text** — show a live text state instead of the label, for example a machine status or current mode.
+To choose another type for a new card, close its settings and start again from the empty slot. Local cards such as Clock, Screen Lock, and Internal Switches do not need a Home Assistant entity; check the [card guide](/card-types/) for requirements.
 
-When the entity is not active, the card goes back to its off icon and normal label.
+<span id="moving-cards"></span>
+<span id="card-sizes"></span>
 
-### Moving Cards
+## Arrange and Resize
 
-Drag and drop any card to reposition it. If you drop it onto an occupied space, the existing card shifts to the next available slot.
+| Task | What to do |
+|---|---|
+| Move a card | Drag it to another position. An occupied card moves to the next available slot. |
+| Resize a card | Hover over it and drag the bottom-right handle. Release to save, or press **Escape** to cancel. |
+| Rename a card | Click its title, type a name, and press **Enter**. Press **Escape** or click away to cancel. |
+| Select several cards | On Home or a subpage, drag a box from the page margin on either side of the preview or a gap between cards. Cards touched by the box highlight as you drag. Hold **Shift** to add cards, **Command** or **Ctrl** to toggle cards, or press **Escape** to cancel. Release, then right-click a selected card for group actions. |
+| Delete cards | Select one or more cards and press **Delete** (**Backspace** also works). |
+| Duplicate cards | Right-click a selected card and choose **Duplicate** or **Duplicate N Cards**. The copies appear in available spaces on the same page. |
+| Change its colour | Right-click the card and open **Change Colour**, or edit **Custom Colours**. |
+| Copy between pages | Right-click and choose **Cut** or **Copy**, then **Paste** in an empty slot on the destination page. |
+| Copy to another panel | Use **Copy Code** and **Paste Code**; follow the [transfer steps](/features/subpages#copying-cards-between-controllers). |
 
-### Card Sizes
+Sizes depend on the card type, panel, and orientation. The handle snaps to supported sizes that fit. If nearby cards cannot move to make room, the size change is not applied. Live text such as dates and sensor readings cannot be renamed directly.
 
-Right-click a card and open **Size** to choose:
+To draft moves or resizes with a local AI assistant, see [Arrange an EspControl Dashboard with AI](/guides/ai-layout-setup).
 
-- **Single** - normal one-slot card.
-- **Tall** - spans two rows.
-- **Wide** - spans two columns.
-- **Large** - spans a 2 x 2 area.
+## Organise Controls into Subpages
 
-If a card already occupies the space needed for a larger size, the setup page tries to move it to the next available slot. If there is not enough room, the size change is not applied.
+Add a **Subpage** card for a room or group of devices, then choose **Edit Subpage** to add its controls. Use **Back** to return home. Subpages cannot contain other subpages. See [Subpages](/features/subpages) for state indicators, copying, and navigation automations.
 
-## Device Settings
+## Edit the Clock Bar
 
-The **Settings** tab also includes display, brightness, screensaver, backup, and firmware update controls.
+Select **Temperature**, **Clock**, or **Connectivity** in the preview to edit or hide that item. Hidden items stay greyed so you can show them again. See [Clock Bar](/features/appearance#clock-bar) for the available controls and [System settings](/settings/system#preferences) for time and temperature units.
 
-![Settings tab showing appearance, backlight, schedule, clock, and firmware controls](/images/settings-tab-display.png)
+<span id="choose-more-controls"></span>
 
-Open **Settings > System > Home Assistant Settings** to change **Home Assistant Port** if your Home Assistant instance does not use the default `8123` port. Camera/image cards and media artwork downloads use this port when loading images from Home Assistant.
+For multi-room audio, follow [Speaker Groups](/features/speaker-groups). If a card shows a value but cannot control its device, check [Home Assistant action permissions](/getting-started/home-assistant-actions).
 
 ## Apply Configuration
 
-After making changes, tap **Apply Configuration** at the bottom of the page. The panel restarts and loads your new settings — you'll see a message while it reconnects.
+After editing, choose **Apply Configuration** at the bottom of any tab. This restarts the panel and loads the saved settings. Wait for it to reconnect before making further changes. Some settings, such as colours and brightness, also update immediately while you edit.
+
+## Device Settings
+
+For **Screen**, follow [Appearance](/features/appearance), [Display](/settings/display), or [Sleep & Schedule](/settings/sleep). For **System**, follow [System settings](/settings/system). Model-specific controls appear only on supported panels; missing controls may also need newer [firmware](/settings/system#firmware).
+
+## Naming Your Panel
+
+Use **System > Device Name > Save & Restart**. Follow [Rename your panel](/settings/system#device-name), including the notes about its new address and Home Assistant automations.
+
+## Home Assistant Settings
+
+Use **System > Home Assistant Settings** if camera images or media artwork fail to load. Follow [Connect images and artwork](/settings/system#home-assistant-settings).
+
+## Restart From Home Assistant
+
+Open your EspControl device in Home Assistant and press **Restart** under its configuration controls. This keeps your saved settings. See [Restart your panel](/settings/system#restart) for automation use.

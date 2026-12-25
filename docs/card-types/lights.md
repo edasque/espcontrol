@@ -1,10 +1,11 @@
 ---
-title: Light Cards
+title: "Control Home Assistant Lights with EspControl"
+titleTemplate: :title
 description:
   How to use light cards on your EspControl panel for light switching, brightness, colour temperature, and colour presets.
 ---
 
-# Lights
+# Control Home Assistant Lights with EspControl
 
 The Lights card is a guided card type for Home Assistant `light` entities. It keeps the common light controls together, so you can choose whether a light should behave like a switch, a brightness slider, a colour temperature slider, or a full light control popup.
 
@@ -20,13 +21,14 @@ The Lights card is a guided card type for Home Assistant `light` entities. It ke
    - **Colour Temperature** lets you drag a vertical slider between warm and cool white.
 3. Enter the Home Assistant light entity, for example `light.living_room`.
 4. Set a **Label** if you want custom text. If left blank, the friendly name from Home Assistant is used.
-5. Choose the icon fields shown for the selected type.
+5. Choose the icon fields shown for the selected type. With **Auto**, an off light shows the crossed-out bulb (**Lightbulb Off**) and an on light shows the outlined bulb (**Lightbulb**).
 
 ## All Controls
 
 All Controls gives one card a full-screen popup for the main light controls.
 
 - Tapping the card opens tabs for brightness, colour temperature, and colour presets.
+- The power tab toggles the light when you tap anywhere on its on/off control.
 - The brightness tab lets you drag from 0 to 100 percent.
 - The colour temperature tab lets you move between warm and cool white.
 - The colour tab provides preset colour swatches for RGB-capable lights.

@@ -5,6 +5,9 @@
   "devices": {
     "guition-esp32-p4-jc1060p470": {
       "slots": 15,
+      "capabilities": {
+        "imageSlots": 6
+      },
       "public": {
         "name": "Guition JC1060P470",
         "docsPath": "/screens/jc1060p470",
@@ -45,40 +48,21 @@
           }
         },
         "topbar": {
-          "height": 3.2,
-          "padding": "0.39cqw",
-          "fontSize": 1.95
+          "padding": "0.39cqw"
         },
         "grid": {
-          "top": 4.4,
-          "compactTop": 0.49,
-          "left": 0.49,
-          "right": 0.49,
-          "bottom": 0.49,
-          "gap": 0.76,
           "fr": "1fr"
         },
         "btn": {
-          "radius": 0.78,
-          "padding": 1.37,
-          "iconSize": 4.69,
-          "labelSize": 1.8,
           "labelLines": 2,
           "labelLinesDouble": 3
-        },
-        "emptyCell": {
-          "radius": 0.78
         },
         "sensorBadge": {
           "top": 1,
           "right": 1,
           "fontSize": 1.6
         },
-        "subpageBadge": {
-          "bottom": 1,
-          "right": 1,
-          "fontSize": 2
-        }
+        "continuousCorners": true
       },
       "firmware": {
         "build": {
@@ -90,18 +74,30 @@
           "largeSensor": "font_number_value_large",
           "mediaTitle": "font_text_title",
           "mediaControlTitle": "font_cover_art_title",
+          "mediaCoverArtTitle": "font_cover_art_title",
+          "mediaCoverArtArtist": "font_cover_art_artist",
           "volumeNumber": "font_number_value_large",
           "volumeLabel": "font_text_large",
           "climateCardIcon": "font_icon_card",
           "subpageChevron": "font_icon_status",
           "climateOptionTitle": "font_text_body",
           "climateOptionValue": "font_text_body",
+          "smallText": "font_text_small",
           "tiny": "font_text_tiny"
         },
         "display": {
           "wrapTallLabels": true,
-          "imageCardDownloaders": 6,
+          "widthCompensationPercent": 95,
+          "textWidthCompensationPercent": 100,
           "volumeWidthCompensationPercent": 95,
+          "refreshRebuildsSubpages": true,
+          "mediaArtworkWidthCompensationPercent": 98,
+          "modal": {
+            "layoutFamily": "wide-landscape",
+            "density": "comfortable",
+            "memoryTier": "standard",
+            "baseTouchTarget": 57
+          },
           "coverArt": {
             "cover_art_size": "600",
             "cover_art_decode_size": "600",
@@ -158,7 +154,186 @@
             "unit_font": "font_text_body",
             "sensor_value_font": "font_number_value",
             "padding": "16px",
-            "radius": "10px",
+            "radius": "32px",
+            "main_page_card_gap": "\"10\"",
+            "main_page_pad_top": "\"42\"",
+            "main_page_compact_pad_top": "\"5\"",
+            "clock_bar_item_gap": "\"80\"",
+            "clock_bar_visual_gap": "\"10\"",
+            "clock_font_size": "\"140\"",
+            "clock_cx": "\"512\"",
+            "clock_cy": "\"300\"",
+            "screen_saver_clock_min_brightness": "\"1\"",
+            "screen_saver_clock_default_brightness": "\"35\"",
+            "screen_schedule_clock_min_brightness": "\"1\"",
+            "screen_schedule_clock_default_brightness": "\"10\"",
+            "card_curve_small_radius": "8px",
+            "card_curve_medium_radius": "20px",
+            "button_radius": "10px"
+          },
+          "deviceFontPackageKey": "fonts_device",
+          "networkCoprocessor": true,
+          "esp32C6FirmwareUpdate": true,
+          "ethernetSelectable": true,
+          "backlightPwmFrequency": {
+            "wifi": "20000Hz",
+            "ethernet": "20000Hz"
+          },
+          "apiOpenModalAction": true
+        }
+      }
+    },
+    "guition-esp32-p4-jc1060p470-v2": {
+      "slots": 15,
+      "capabilities": {
+        "imageSlots": 6
+      },
+      "public": {
+        "name": "Guition JC1060P470 new panel (V2 label)",
+        "docsPath": "/screens/jc1060p470-v2",
+        "screenSize": "7 inches",
+        "resolution": "1024 x 600",
+        "orientation": "Landscape"
+      },
+      "layout": {
+        "cols": 5,
+        "rows": 3,
+        "firmwareGrid": "3x5",
+        "portraitCols": 3
+      },
+      "rotation": {
+        "enabled": true,
+        "options": [
+          "0",
+          "90",
+          "180",
+          "270"
+        ],
+        "displayOffset": 180,
+        "rotateWidthCompensation": true
+      },
+      "web": {
+        "dragMode": "swap",
+        "dragAnimation": true,
+        "screen": {
+          "width": "100%",
+          "aspect": "1024/600"
+        },
+        "portrait": {
+          "cols": 3,
+          "rows": 5,
+          "screen": {
+            "width": "59%",
+            "aspect": "600/1024"
+          }
+        },
+        "topbar": {
+          "padding": "0.39cqw"
+        },
+        "grid": {
+          "fr": "1fr"
+        },
+        "btn": {
+          "labelLines": 2,
+          "labelLinesDouble": 3
+        },
+        "sensorBadge": {
+          "top": 1,
+          "right": 1,
+          "fontSize": 1.6
+        },
+        "continuousCorners": true
+      },
+      "firmware": {
+        "build": {
+          "chip": "ESP32-P4"
+        },
+        "fonts": {
+          "icon": "font_icon_main",
+          "sensor": "font_number_value",
+          "largeSensor": "font_number_value_large",
+          "mediaTitle": "font_text_title",
+          "mediaControlTitle": "font_cover_art_title",
+          "mediaCoverArtTitle": "font_cover_art_title",
+          "mediaCoverArtArtist": "font_cover_art_artist",
+          "volumeNumber": "font_number_value_large",
+          "volumeLabel": "font_text_large",
+          "climateCardIcon": "font_icon_card",
+          "subpageChevron": "font_icon_status",
+          "climateOptionTitle": "font_text_body",
+          "climateOptionValue": "font_text_body",
+          "smallText": "font_text_small"
+        },
+        "display": {
+          "wrapTallLabels": true,
+          "widthCompensationPercent": 95,
+          "textWidthCompensationPercent": 100,
+          "volumeWidthCompensationPercent": 95,
+          "refreshRebuildsSubpages": true,
+          "mediaArtworkWidthCompensationPercent": 98,
+          "modal": {
+            "layoutFamily": "wide-landscape",
+            "density": "comfortable",
+            "memoryTier": "standard",
+            "baseTouchTarget": 57
+          },
+          "coverArt": {
+            "cover_art_size": "600",
+            "cover_art_decode_size": "600",
+            "cover_art_x": "0",
+            "cover_art_y": "0",
+            "cover_art_accent_x": "585",
+            "cover_art_accent_y": "0",
+            "cover_art_accent_width": "439",
+            "cover_art_accent_height": "600",
+            "cover_art_accent_bg_opa": "100%",
+            "cover_art_accent_opa": "100%",
+            "cover_art_panel_x": "615",
+            "cover_art_panel_y": "34",
+            "cover_art_panel_width": "377",
+            "cover_art_panel_height": "430",
+            "cover_art_panel_pad_top": "0",
+            "cover_art_panel_pad_bottom": "0",
+            "cover_art_panel_pad_left": "0",
+            "cover_art_panel_pad_right": "0",
+            "cover_art_panel_pad_row": "0",
+            "cover_art_title_font": "font_cover_art_title",
+            "cover_art_title_max_height": "260",
+            "cover_art_title_line_space": "-8",
+            "cover_art_artist_font": "font_cover_art_artist",
+            "cover_art_artist_pad_top": "10",
+            "cover_art_artist_long_mode": "dot",
+            "cover_art_time_font": "font_cover_art_time",
+            "cover_art_time_pad_top": "14",
+            "cover_art_progress_width": "1024",
+            "cover_art_progress_height": "4",
+            "cover_art_text_color": "0xFFFFFF",
+            "cover_art_square_overlay": "false",
+            "cover_art_live_image_updates": "false"
+          }
+        },
+        "package": {
+          "firmwareVersion": "dev",
+          "substitutions": {
+            "screen_width": "\"1024\"",
+            "screen_height": "\"600\"",
+            "content_width": "\"550\"",
+            "setup_icon_font_id": "font_icon_main",
+            "setup_title_font_id": "font_text_title",
+            "setup_body_font_id": "font_text_body",
+            "setup_pad_row": "\"20\"",
+            "setup_loading_pad_row": "\"40\"",
+            "setup_action_button_width": "\"200\"",
+            "setup_action_button_height": "\"56\"",
+            "setup_action_button_radius": "\"12\"",
+            "icon_font": "font_icon_main",
+            "subpage_chevron_font": "font_icon_status",
+            "label_font": "font_text_body",
+            "media_title_font": "font_text_title",
+            "unit_font": "font_text_body",
+            "sensor_value_font": "font_number_value",
+            "padding": "16px",
+            "radius": "32px",
             "main_page_card_gap": "\"10\"",
             "main_page_pad_top": "\"42\"",
             "main_page_compact_pad_top": "\"5\"",
@@ -170,21 +345,28 @@
             "screen_saver_clock_min_brightness": "\"1\"",
             "screen_saver_clock_default_brightness": "\"35\"",
             "screen_schedule_clock_min_brightness": "\"1\"",
-            "screen_schedule_clock_default_brightness": "\"10\""
+            "screen_schedule_clock_default_brightness": "\"10\"",
+            "card_curve_small_radius": "8px",
+            "card_curve_medium_radius": "20px",
+            "button_radius": "10px"
           },
           "deviceFontPackageKey": "fonts_device",
           "networkCoprocessor": true,
           "esp32C6FirmwareUpdate": true,
           "ethernetSelectable": true,
           "backlightPwmFrequency": {
-            "wifi": "1000Hz",
+            "wifi": "20000Hz",
             "ethernet": "20000Hz"
-          }
+          },
+          "apiOpenModalAction": true
         }
       }
     },
     "guition-esp32-p4-jc4880p443": {
       "slots": 6,
+      "capabilities": {
+        "imageSlots": 6
+      },
       "public": {
         "name": "Guition JC4880P443",
         "docsPath": "/screens/jc4880p443",
@@ -224,40 +406,21 @@
           }
         },
         "topbar": {
-          "height": 6.45,
-          "padding": "1.2cqw 0.59cqw 0.59cqw",
-          "fontSize": 4.5
+          "padding": "2.9cqw 0.59cqw 0.9cqw"
         },
         "grid": {
-          "top": 8.58,
-          "compactTop": 1.5,
-          "left": 1.5,
-          "right": 1.5,
-          "bottom": 1.5,
-          "gap": 1.74,
           "fr": "1fr"
         },
         "btn": {
-          "radius": 1.18,
-          "padding": 2.73,
-          "iconSize": 14,
-          "labelSize": 5.5,
           "labelLines": 2,
           "labelLinesDouble": 3
-        },
-        "emptyCell": {
-          "radius": 1.18
         },
         "sensorBadge": {
           "top": 1.52,
           "right": 1.52,
           "fontSize": 3.22
         },
-        "subpageBadge": {
-          "bottom": 1.52,
-          "right": 1.52,
-          "fontSize": 4.03
-        }
+        "continuousCorners": true
       },
       "firmware": {
         "build": {
@@ -269,17 +432,26 @@
           "largeSensor": "font_number_value_large",
           "mediaTitle": "font_text_title",
           "mediaControlTitle": "font_cover_art_title",
+          "mediaCoverArtTitle": "font_cover_art_title",
+          "mediaCoverArtArtist": "font_cover_art_artist",
           "volumeNumber": "font_number_value_large",
+          "volumeNumberCompact": "font_clock_display",
           "volumeLabel": "font_text_body",
           "climateCardIcon": "font_icon_card",
           "subpageChevron": "font_icon_status",
           "climateOptionTitle": "font_text_body",
           "climateOptionValue": "font_text_body",
+          "smallText": "font_text_small",
           "tiny": "font_text_tiny"
         },
         "display": {
+          "modal": {
+            "layoutFamily": "compact-portrait",
+            "density": "compact",
+            "memoryTier": "standard",
+            "baseTouchTarget": 46
+          },
           "wrapTallLabels": false,
-          "imageCardDownloaders": 6,
           "refreshRebuildsSubpages": true,
           "subpageChevronX": 3,
           "subpageChevronY": -2,
@@ -340,27 +512,208 @@
             "unit_font": "font_text_body",
             "sensor_value_font": "font_number_value",
             "padding": "21px",
-            "radius": "10px",
+            "radius": "32px",
             "main_page_card_gap": "\"14\"",
             "main_page_pad_top": "\"50\"",
             "main_page_compact_pad_top": "\"5\"",
             "clock_bar_item_gap": "\"96\"",
             "clock_bar_visual_gap": "\"12\"",
-            "clock_font_size": "\"160\"",
+            "clock_font_size": "\"140\"",
+            "clock_date_font": "font_text_body",
             "clock_cx": "\"240\"",
             "clock_cy": "\"400\"",
             "screen_saver_clock_min_brightness": "\"1\"",
             "screen_saver_clock_default_brightness": "\"35\"",
             "screen_schedule_clock_min_brightness": "\"1\"",
-            "screen_schedule_clock_default_brightness": "\"10\""
+            "screen_schedule_clock_default_brightness": "\"10\"",
+            "button_radius": "10px",
+            "card_curve_small_radius": "8px",
+            "card_curve_medium_radius": "20px"
           },
           "deviceFontPackageKey": "fonts_lg",
-          "esp32C6FirmwareUpdate": true
+          "esp32C6FirmwareUpdate": true,
+          "apiOpenModalAction": true
+        }
+      }
+    },
+    "guition-esp32-p4-jc4880p443-v3": {
+      "slots": 6,
+      "capabilities": {
+        "imageSlots": 6
+      },
+      "public": {
+        "name": "Guition JC4880P443 V3 (production silicon)",
+        "docsPath": "/screens/jc4880p443-v3",
+        "screenSize": "4.3 inches",
+        "resolution": "480 x 800",
+        "orientation": "Portrait"
+      },
+      "layout": {
+        "cols": 2,
+        "rows": 3,
+        "firmwareGrid": "3x2",
+        "portraitCols": 3
+      },
+      "rotation": {
+        "enabled": true,
+        "options": [
+          "0",
+          "90",
+          "180",
+          "270"
+        ],
+        "displayOffset": 180
+      },
+      "web": {
+        "dragMode": "displace",
+        "dragAnimation": true,
+        "screen": {
+          "width": "44%",
+          "aspect": "480/800"
+        },
+        "portrait": {
+          "cols": 3,
+          "rows": 2,
+          "screen": {
+            "width": "74%",
+            "aspect": "800/480"
+          }
+        },
+        "topbar": {
+          "padding": "2.9cqw 0.59cqw 0.9cqw"
+        },
+        "grid": {
+          "fr": "1fr"
+        },
+        "btn": {
+          "labelLines": 2,
+          "labelLinesDouble": 3
+        },
+        "sensorBadge": {
+          "top": 1.52,
+          "right": 1.52,
+          "fontSize": 3.22
+        },
+        "continuousCorners": true
+      },
+      "firmware": {
+        "build": {
+          "chip": "ESP32-P4"
+        },
+        "fonts": {
+          "icon": "font_icon_main",
+          "sensor": "font_number_value",
+          "largeSensor": "font_number_value_large",
+          "mediaTitle": "font_text_title",
+          "mediaControlTitle": "font_cover_art_title",
+          "mediaCoverArtTitle": "font_cover_art_title",
+          "mediaCoverArtArtist": "font_cover_art_artist",
+          "volumeNumber": "font_number_value_large",
+          "volumeNumberCompact": "font_clock_display",
+          "volumeLabel": "font_text_body",
+          "climateCardIcon": "font_icon_card",
+          "subpageChevron": "font_icon_status",
+          "climateOptionTitle": "font_text_body",
+          "climateOptionValue": "font_text_body",
+          "smallText": "font_text_small"
+        },
+        "display": {
+          "modal": {
+            "layoutFamily": "compact-portrait",
+            "density": "compact",
+            "memoryTier": "standard",
+            "baseTouchTarget": 46
+          },
+          "wrapTallLabels": false,
+          "refreshRebuildsSubpages": true,
+          "subpageChevronX": 3,
+          "subpageChevronY": -2,
+          "subpageChevronTextWidthPercent": 96,
+          "coverArt": {
+            "cover_art_size": "480",
+            "cover_art_decode_size": "480",
+            "cover_art_x": "0",
+            "cover_art_y": "0",
+            "cover_art_accent_x": "0",
+            "cover_art_accent_y": "480",
+            "cover_art_accent_width": "480",
+            "cover_art_accent_height": "320",
+            "cover_art_accent_bg_opa": "100%",
+            "cover_art_accent_opa": "100%",
+            "cover_art_panel_x": "24",
+            "cover_art_panel_y": "514",
+            "cover_art_panel_width": "432",
+            "cover_art_panel_height": "262",
+            "cover_art_panel_pad_top": "0",
+            "cover_art_panel_pad_bottom": "0",
+            "cover_art_panel_pad_left": "0",
+            "cover_art_panel_pad_right": "0",
+            "cover_art_panel_pad_row": "0",
+            "cover_art_title_font": "font_cover_art_title",
+            "cover_art_title_max_height": "130",
+            "cover_art_title_line_space": "0",
+            "cover_art_artist_font": "font_cover_art_artist",
+            "cover_art_artist_pad_top": "10",
+            "cover_art_artist_long_mode": "dot",
+            "cover_art_time_font": "font_cover_art_time",
+            "cover_art_time_pad_top": "14",
+            "cover_art_progress_width": "480",
+            "cover_art_progress_height": "4",
+            "cover_art_text_color": "0xFFFFFF",
+            "cover_art_square_overlay": "false",
+            "cover_art_live_image_updates": "false"
+          }
+        },
+        "package": {
+          "firmwareVersion": "dev",
+          "substitutions": {
+            "screen_width": "\"480\"",
+            "screen_height": "\"800\"",
+            "content_width": "\"440\"",
+            "setup_icon_font_id": "font_icon_main",
+            "setup_title_font_id": "font_text_title",
+            "setup_body_font_id": "font_text_body",
+            "setup_pad_row": "\"20\"",
+            "setup_loading_pad_row": "\"40\"",
+            "setup_action_button_width": "\"200\"",
+            "setup_action_button_height": "\"56\"",
+            "setup_action_button_radius": "\"12\"",
+            "icon_font": "font_icon_main",
+            "subpage_chevron_font": "font_icon_status",
+            "label_font": "font_text_body",
+            "media_title_font": "font_text_title",
+            "unit_font": "font_text_body",
+            "sensor_value_font": "font_number_value",
+            "padding": "21px",
+            "radius": "32px",
+            "main_page_card_gap": "\"14\"",
+            "main_page_pad_top": "\"50\"",
+            "main_page_compact_pad_top": "\"5\"",
+            "clock_bar_item_gap": "\"96\"",
+            "clock_bar_visual_gap": "\"12\"",
+            "clock_font_size": "\"140\"",
+            "clock_date_font": "font_text_body",
+            "clock_cx": "\"240\"",
+            "clock_cy": "\"400\"",
+            "screen_saver_clock_min_brightness": "\"1\"",
+            "screen_saver_clock_default_brightness": "\"35\"",
+            "screen_schedule_clock_min_brightness": "\"1\"",
+            "screen_schedule_clock_default_brightness": "\"10\"",
+            "button_radius": "10px",
+            "card_curve_small_radius": "8px",
+            "card_curve_medium_radius": "20px"
+          },
+          "deviceFontPackageKey": "fonts_lg",
+          "esp32C6FirmwareUpdate": true,
+          "apiOpenModalAction": true
         }
       }
     },
     "guition-esp32-p4-jc8012p4a1": {
       "slots": 20,
+      "capabilities": {
+        "imageSlots": 6
+      },
       "public": {
         "name": "Guition JC8012P4A1",
         "docsPath": "/screens/jc8012p4a1",
@@ -400,40 +753,21 @@
           }
         },
         "topbar": {
-          "height": 3.59,
-          "padding": "0.47cqw",
-          "fontSize": 1.72
+          "padding": "0.47cqw"
         },
         "grid": {
-          "top": 4.7,
-          "compactTop": 0.39,
-          "left": 0.39,
-          "right": 0.39,
-          "bottom": 0.39,
-          "gap": 0.76,
           "fr": "1fr"
         },
         "btn": {
-          "radius": 0.86,
-          "padding": 1.41,
-          "iconSize": 4.1,
-          "labelSize": 1.88,
           "labelLines": 2,
           "labelLinesDouble": 3
-        },
-        "emptyCell": {
-          "radius": 0.86
         },
         "sensorBadge": {
           "top": 0.86,
           "right": 0.86,
           "fontSize": 1.41
         },
-        "subpageBadge": {
-          "bottom": 0.86,
-          "right": 0.86,
-          "fontSize": 1.56
-        }
+        "continuousCorners": true
       },
       "firmware": {
         "build": {
@@ -445,20 +779,28 @@
           "largeSensor": "font_number_value_large",
           "mediaTitle": "font_text_title",
           "mediaControlTitle": "font_cover_art_title",
+          "mediaCoverArtTitle": "font_cover_art_title",
+          "mediaCoverArtArtist": "font_cover_art_artist",
           "volumeNumber": "font_number_value_large",
           "volumeLabel": "font_text_large",
           "climateCardIcon": "font_icon_card",
           "subpageChevron": "font_icon_status",
           "climateOptionTitle": "font_text_body",
           "climateOptionValue": "font_text_body",
+          "smallText": "font_text_small",
           "tiny": "font_text_tiny"
         },
         "display": {
           "wrapTallLabels": true,
-          "imageCardDownloaders": 6,
-          "imageCardDiagnostics": true,
           "subpageChevronX": 4,
           "subpageChevronY": -2,
+          "refreshRebuildsSubpages": true,
+          "modal": {
+            "layoutFamily": "large-landscape",
+            "density": "spacious",
+            "memoryTier": "standard",
+            "baseTouchTarget": 76
+          },
           "coverArt": {
             "cover_art_size": "800",
             "cover_art_decode_size": "800",
@@ -515,29 +857,38 @@
             "unit_font": "font_text_body",
             "sensor_value_font": "font_number_value",
             "padding": "18px",
-            "radius": "11px",
+            "radius": "22px",
+            "card_curve_large_radius": "32px",
             "main_page_card_gap": "\"10\"",
             "main_page_pad_top": "\"46\"",
             "main_page_compact_pad_top": "\"5\"",
             "clock_bar_item_gap": "\"78\"",
             "clock_bar_visual_gap": "\"10\"",
-            "clock_font_size": "\"220\"",
+            "clock_font_size": "\"160\"",
             "clock_cx": "\"640\"",
             "clock_cy": "\"400\"",
             "screen_saver_clock_min_brightness": "\"1\"",
             "screen_saver_clock_default_brightness": "\"35\"",
             "screen_schedule_clock_min_brightness": "\"1\"",
-            "screen_schedule_clock_default_brightness": "\"10\""
+            "screen_schedule_clock_default_brightness": "\"10\"",
+            "button_radius": "11px"
           },
           "deviceFontPackageKey": "fonts_device",
-          "esp32C6FirmwareUpdate": true
+          "esp32C6FirmwareUpdate": true,
+          "extraPackages": {
+            "battery": "!include device/battery.yaml"
+          },
+          "apiOpenModalAction": true
         }
       }
     },
     "guition-esp32-p4-jc8012p4a1-v2": {
       "slots": 20,
+      "capabilities": {
+        "imageSlots": 6
+      },
       "public": {
-        "name": "Guition JC8012P4A1 new panel (2624+)",
+        "name": "Guition JC8012P4A1 new panel (2628+)",
         "docsPath": "/screens/jc8012p4a1-v2",
         "screenSize": "10.1 inches",
         "resolution": "1280 x 800",
@@ -575,40 +926,21 @@
           }
         },
         "topbar": {
-          "height": 3.59,
-          "padding": "0.47cqw",
-          "fontSize": 1.72
+          "padding": "0.47cqw"
         },
         "grid": {
-          "top": 4.7,
-          "compactTop": 0.39,
-          "left": 0.39,
-          "right": 0.39,
-          "bottom": 0.39,
-          "gap": 0.76,
           "fr": "1fr"
         },
         "btn": {
-          "radius": 0.86,
-          "padding": 1.41,
-          "iconSize": 4.1,
-          "labelSize": 1.88,
           "labelLines": 2,
           "labelLinesDouble": 3
-        },
-        "emptyCell": {
-          "radius": 0.86
         },
         "sensorBadge": {
           "top": 0.86,
           "right": 0.86,
           "fontSize": 1.41
         },
-        "subpageBadge": {
-          "bottom": 0.86,
-          "right": 0.86,
-          "fontSize": 1.56
-        }
+        "continuousCorners": true
       },
       "firmware": {
         "build": {
@@ -620,20 +952,27 @@
           "largeSensor": "font_number_value_large",
           "mediaTitle": "font_text_title",
           "mediaControlTitle": "font_cover_art_title",
+          "mediaCoverArtTitle": "font_cover_art_title",
+          "mediaCoverArtArtist": "font_cover_art_artist",
           "volumeNumber": "font_number_value_large",
           "volumeLabel": "font_text_large",
           "climateCardIcon": "font_icon_card",
           "subpageChevron": "font_icon_status",
           "climateOptionTitle": "font_text_body",
           "climateOptionValue": "font_text_body",
-          "tiny": "font_text_small"
+          "smallText": "font_text_small"
         },
         "display": {
           "wrapTallLabels": true,
-          "imageCardDownloaders": 6,
-          "imageCardDiagnostics": true,
           "subpageChevronX": 4,
           "subpageChevronY": -2,
+          "refreshRebuildsSubpages": true,
+          "modal": {
+            "layoutFamily": "large-landscape",
+            "density": "spacious",
+            "memoryTier": "standard",
+            "baseTouchTarget": 76
+          },
           "coverArt": {
             "cover_art_size": "800",
             "cover_art_decode_size": "800",
@@ -690,27 +1029,205 @@
             "unit_font": "font_text_body",
             "sensor_value_font": "font_number_value",
             "padding": "18px",
-            "radius": "11px",
+            "radius": "22px",
+            "card_curve_large_radius": "32px",
             "main_page_card_gap": "\"10\"",
             "main_page_pad_top": "\"46\"",
             "main_page_compact_pad_top": "\"5\"",
             "clock_bar_item_gap": "\"78\"",
             "clock_bar_visual_gap": "\"10\"",
-            "clock_font_size": "\"220\"",
+            "clock_font_size": "\"200\"",
             "clock_cx": "\"640\"",
             "clock_cy": "\"400\"",
             "screen_saver_clock_min_brightness": "\"1\"",
             "screen_saver_clock_default_brightness": "\"35\"",
             "screen_schedule_clock_min_brightness": "\"1\"",
-            "screen_schedule_clock_default_brightness": "\"10\""
+            "screen_schedule_clock_default_brightness": "\"10\"",
+            "button_radius": "11px"
           },
           "deviceFontPackageKey": "fonts_device",
-          "esp32C6FirmwareUpdate": true
+          "esp32C6FirmwareUpdate": true,
+          "apiOpenModalAction": true
+        }
+      }
+    },
+    "guition-esp32-p4-jc8012p4a1-v3": {
+      "slots": 20,
+      "capabilities": {
+        "imageSlots": 6
+      },
+      "public": {
+        "name": "Guition JC8012P4A1 V3 (production silicon)",
+        "docsPath": "/screens/jc8012p4a1-v3",
+        "screenSize": "10.1 inches",
+        "resolution": "1280 x 800",
+        "orientation": "Landscape"
+      },
+      "layout": {
+        "cols": 5,
+        "rows": 4,
+        "firmwareGrid": "5x4",
+        "portraitCols": 3,
+        "portraitSlots": 18
+      },
+      "rotation": {
+        "enabled": true,
+        "options": [
+          "0",
+          "90",
+          "180",
+          "270"
+        ],
+        "displayOffset": 180
+      },
+      "web": {
+        "dragMode": "swap",
+        "dragAnimation": true,
+        "screen": {
+          "width": "100%",
+          "aspect": "1280/800"
+        },
+        "portrait": {
+          "cols": 3,
+          "rows": 6,
+          "screen": {
+            "width": "63%",
+            "aspect": "800/1280"
+          },
+          "slots": 18
+        },
+        "topbar": {
+          "padding": "0.47cqw"
+        },
+        "grid": {
+          "fr": "1fr"
+        },
+        "btn": {
+          "labelLines": 2,
+          "labelLinesDouble": 3
+        },
+        "sensorBadge": {
+          "top": 0.86,
+          "right": 0.86,
+          "fontSize": 1.41
+        },
+        "continuousCorners": true
+      },
+      "firmware": {
+        "build": {
+          "chip": "ESP32-P4"
+        },
+        "fonts": {
+          "icon": "font_icon_main",
+          "sensor": "font_number_value",
+          "largeSensor": "font_number_value_large",
+          "mediaTitle": "font_text_title",
+          "mediaControlTitle": "font_cover_art_title",
+          "mediaCoverArtTitle": "font_cover_art_title",
+          "mediaCoverArtArtist": "font_cover_art_artist",
+          "volumeNumber": "font_number_value_large",
+          "volumeLabel": "font_text_large",
+          "climateCardIcon": "font_icon_card",
+          "subpageChevron": "font_icon_status",
+          "climateOptionTitle": "font_text_body",
+          "climateOptionValue": "font_text_body",
+          "smallText": "font_text_small",
+          "tiny": "font_text_small"
+        },
+        "display": {
+          "wrapTallLabels": true,
+          "subpageChevronX": 4,
+          "subpageChevronY": -2,
+          "refreshRebuildsSubpages": true,
+          "modal": {
+            "layoutFamily": "large-landscape",
+            "density": "spacious",
+            "memoryTier": "standard",
+            "baseTouchTarget": 76
+          },
+          "coverArt": {
+            "cover_art_size": "800",
+            "cover_art_decode_size": "800",
+            "cover_art_x": "0",
+            "cover_art_y": "0",
+            "cover_art_accent_x": "800",
+            "cover_art_accent_y": "0",
+            "cover_art_accent_width": "480",
+            "cover_art_accent_height": "800",
+            "cover_art_accent_bg_opa": "100%",
+            "cover_art_accent_opa": "100%",
+            "cover_art_panel_x": "840",
+            "cover_art_panel_y": "40",
+            "cover_art_panel_width": "400",
+            "cover_art_panel_height": "720",
+            "cover_art_panel_pad_top": "0",
+            "cover_art_panel_pad_bottom": "0",
+            "cover_art_panel_pad_left": "0",
+            "cover_art_panel_pad_right": "0",
+            "cover_art_panel_pad_row": "0",
+            "cover_art_title_font": "font_cover_art_title",
+            "cover_art_title_max_height": "506",
+            "cover_art_title_line_space": "0",
+            "cover_art_artist_font": "font_cover_art_artist",
+            "cover_art_artist_pad_top": "4",
+            "cover_art_artist_long_mode": "wrap",
+            "cover_art_time_font": "font_cover_art_time",
+            "cover_art_time_pad_top": "12",
+            "cover_art_progress_width": "1280",
+            "cover_art_progress_height": "4",
+            "cover_art_text_color": "0xFFF5E0",
+            "cover_art_square_overlay": "false",
+            "cover_art_live_image_updates": "false"
+          }
+        },
+        "package": {
+          "firmwareVersion": "dev",
+          "substitutions": {
+            "screen_width": "\"1280\"",
+            "screen_height": "\"800\"",
+            "content_width": "\"760\"",
+            "setup_icon_font_id": "font_icon_main",
+            "setup_title_font_id": "font_text_title",
+            "setup_body_font_id": "font_text_body",
+            "setup_pad_row": "\"20\"",
+            "setup_loading_pad_row": "\"40\"",
+            "setup_action_button_width": "\"200\"",
+            "setup_action_button_height": "\"56\"",
+            "setup_action_button_radius": "\"12\"",
+            "icon_font": "font_icon_main",
+            "subpage_chevron_font": "font_icon_status",
+            "label_font": "font_text_body",
+            "media_title_font": "font_text_title",
+            "unit_font": "font_text_body",
+            "sensor_value_font": "font_number_value",
+            "padding": "18px",
+            "radius": "22px",
+            "card_curve_large_radius": "32px",
+            "main_page_card_gap": "\"10\"",
+            "main_page_pad_top": "\"46\"",
+            "main_page_compact_pad_top": "\"5\"",
+            "clock_bar_item_gap": "\"78\"",
+            "clock_bar_visual_gap": "\"10\"",
+            "clock_font_size": "\"200\"",
+            "clock_cx": "\"640\"",
+            "clock_cy": "\"400\"",
+            "screen_saver_clock_min_brightness": "\"1\"",
+            "screen_saver_clock_default_brightness": "\"35\"",
+            "screen_schedule_clock_min_brightness": "\"1\"",
+            "screen_schedule_clock_default_brightness": "\"10\"",
+            "button_radius": "11px"
+          },
+          "deviceFontPackageKey": "fonts_device",
+          "esp32C6FirmwareUpdate": true,
+          "apiOpenModalAction": true
         }
       }
     },
     "esp32-p4-86": {
       "slots": 9,
+      "capabilities": {
+        "imageSlots": 6
+      },
       "public": {
         "name": "ESP32-P4 86 Panel",
         "docsPath": "/screens/p4-86",
@@ -751,40 +1268,21 @@
           "aspect": "1/1"
         },
         "topbar": {
-          "height": 8.0,
-          "padding": "1.25cqw 0.83cqw 0.83cqw",
-          "fontSize": 3.75
+          "padding": "1.25cqw 0.83cqw 0.83cqw"
         },
         "grid": {
-          "top": 8.33,
-          "compactTop": 0.83,
-          "left": 1.04,
-          "right": 1.04,
-          "bottom": 0.83,
-          "gap": 1.39,
           "fr": "1fr"
         },
         "btn": {
-          "radius": 1.67,
-          "padding": 2.92,
-          "iconSize": 9.58,
-          "labelSize": 3.96,
           "labelLines": 2,
           "labelLinesDouble": 3
-        },
-        "emptyCell": {
-          "radius": 1.67
         },
         "sensorBadge": {
           "top": 2.08,
           "right": 2.08,
           "fontSize": 3.33
         },
-        "subpageBadge": {
-          "bottom": 2.08,
-          "right": 2.08,
-          "fontSize": 4
-        }
+        "continuousCorners": true
       },
       "firmware": {
         "build": {
@@ -796,17 +1294,26 @@
           "largeSensor": "font_number_value_large",
           "mediaTitle": "font_text_title",
           "mediaControlTitle": "font_media_control_title",
+          "mediaCoverArtTitle": "font_cover_art_title",
+          "mediaCoverArtArtist": "font_cover_art_artist",
           "volumeNumber": "font_number_value_large",
           "volumeLabel": "font_text_body",
           "climateCardIcon": "font_icon_card",
           "subpageChevron": "font_icon_status",
           "climateOptionTitle": "font_text_body",
           "climateOptionValue": "font_text_body",
+          "smallText": "font_text_small",
           "tiny": "font_text_tiny"
         },
         "display": {
-          "imageCardDownloaders": 6,
+          "modal": {
+            "layoutFamily": "large-square",
+            "density": "comfortable",
+            "memoryTier": "standard",
+            "baseTouchTarget": 69
+          },
           "wrapTallLabels": false,
+          "refreshRebuildsSubpages": true,
           "coverArt": {
             "cover_art_size": "720",
             "cover_art_decode_size": "720",
@@ -863,22 +1370,21 @@
             "unit_font": "font_text_body",
             "sensor_value_font": "font_number_value",
             "padding": "21px",
-            "radius": "12px",
+            "radius": "35px",
             "main_page_card_gap": "\"15\"",
             "main_page_pad_top": "\"60\"",
             "main_page_compact_pad_top": "\"6\"",
             "clock_bar_item_gap": "\"96\"",
             "clock_bar_visual_gap": "\"12\"",
-            "clock_font_size": "\"224\"",
+            "clock_font_size": "\"170\"",
             "clock_cx": "\"360\"",
             "clock_cy": "\"360\"",
             "screen_saver_clock_min_brightness": "\"1\"",
             "screen_saver_clock_default_brightness": "\"35\"",
             "screen_schedule_clock_min_brightness": "\"1\"",
             "screen_schedule_clock_default_brightness": "\"10\"",
-            "voice_wake_chime_file": "\"https://raw.githubusercontent.com/jtenniswood/espcontrol/main/devices/esp32-p4-86/device/voice_wake_chime.flac\"",
-            "voice_timer_alert_file": "\"https://raw.githubusercontent.com/jtenniswood/espcontrol/main/devices/esp32-p4-86/device/voice_timer_alert.flac\"",
-            "voice_stt_failure_chime_file": "\"https://raw.githubusercontent.com/jtenniswood/espcontrol/main/devices/esp32-p4-86/device/voice_stt_failure_chime.flac\""
+            "speaker_amplifier_pin": "\"GPIO53\"",
+            "button_radius": "12px"
           },
           "deviceFontPackageKey": "fonts_device",
           "touchscreenPackage": true,
@@ -886,18 +1392,21 @@
           "esp32C6FirmwareUpdate": true,
           "ethernetSelectable": true,
           "extraPackages": {
-            "voice_assistant": "!include device/voice_assistant.yaml",
-            "physical_volume_button": "!include device/physical_volume_button${network_package_suffix}.yaml"
+            "speaker_output": "!include ../../common/device/speaker_output_p4.yaml"
           },
           "backlightPwmFrequency": {
             "wifi": "100Hz",
             "ethernet": "20000Hz"
-          }
+          },
+          "apiOpenModalAction": true
         }
       }
     },
     "guition-esp32-s3-4848s040": {
       "slots": 9,
+      "capabilities": {
+        "imageSlots": 2
+      },
       "public": {
         "name": "Guition 4848S040",
         "docsPath": "/screens/4848s040",
@@ -939,48 +1448,26 @@
         "coverArtSquareOverlay": true,
         "dragMode": "displace",
         "dragAnimation": true,
-        "disabledCardTypes": [
-          "weather_forecast"
-        ],
         "screen": {
           "width": "55%",
           "aspect": "1/1"
         },
         "topbar": {
-          "height": 8.0,
-          "padding": "1.25cqw 0.83cqw 0.83cqw",
-          "fontSize": 3.75
+          "padding": "1.25cqw 0.83cqw 0.83cqw"
         },
         "grid": {
-          "top": 9.33,
-          "compactTop": 0.83,
-          "left": 1.04,
-          "right": 1.04,
-          "bottom": 0.83,
-          "gap": 1.39,
           "fr": "1fr"
         },
         "btn": {
-          "radius": 1.67,
-          "padding": 2.92,
-          "iconSize": 9.58,
-          "labelSize": 3.96,
           "labelLines": 2,
           "labelLinesDouble": 3
-        },
-        "emptyCell": {
-          "radius": 1.67
         },
         "sensorBadge": {
           "top": 2.08,
           "right": 2.08,
           "fontSize": 3.33
         },
-        "subpageBadge": {
-          "bottom": 2.08,
-          "right": 2.08,
-          "fontSize": 4
-        }
+        "continuousCorners": true
       },
       "firmware": {
         "build": {
@@ -992,17 +1479,26 @@
           "largeSensor": "font_number_value_large",
           "mediaTitle": "font_text_title",
           "mediaControlTitle": "font_media_control_title",
+          "mediaCoverArtTitle": "font_cover_art_title",
+          "mediaCoverArtArtist": "font_cover_art_artist",
           "volumeNumber": "font_number_value_large",
           "volumeLabel": "font_text_body",
           "climateCardIcon": "font_icon_card",
           "subpageChevron": "font_icon_status",
           "climateOptionTitle": "font_text_body",
           "climateOptionValue": "font_text_body",
+          "smallText": "font_text_small",
           "tiny": "font_text_tiny"
         },
         "display": {
+          "modal": {
+            "layoutFamily": "compact-square",
+            "density": "compact",
+            "memoryTier": "constrained",
+            "baseTouchTarget": 46
+          },
           "wrapTallLabels": false,
-          "imageCardDownloaders": 0,
+          "refreshRebuildsSubpages": true,
           "subpageChevronX": 3,
           "subpageChevronY": -2,
           "subpageChevronTextWidthPercent": 96,
@@ -1063,200 +1559,207 @@
             "unit_font": "font_text_body",
             "sensor_value_font": "font_number_value",
             "padding": "14px",
-            "radius": "8px",
+            "radius": "26px",
             "main_page_card_gap": "\"10\"",
-            "main_page_pad_top": "42",
+            "main_page_pad_top": "\"40\"",
             "main_page_compact_pad_top": "\"4\"",
             "clock_bar_item_gap": "\"60\"",
             "clock_bar_visual_gap": "\"8\"",
-            "clock_font_size": "\"160\"",
+            "clock_font_size": "\"120\"",
             "clock_cx": "\"240\"",
             "clock_cy": "\"240\"",
             "screen_saver_clock_min_brightness": "\"1\"",
             "screen_saver_clock_default_brightness": "\"35\"",
             "screen_schedule_clock_min_brightness": "\"1\"",
-            "screen_schedule_clock_default_brightness": "\"10\""
+            "screen_schedule_clock_default_brightness": "\"10\"",
+            "card_curve_small_radius": "16px",
+            "card_curve_medium_radius": "21px",
+            "button_radius": "8px"
           },
           "deviceFontPackageKey": "fonts_device",
-          "apiNavigateAction": false
+          "apiNavigateAction": true,
+          "apiOpenModalAction": true
         }
       }
     },
-  "crowpanel-5inch": {
-   "slots": 15,
-   "public": {
-    "name": "CrowPanel 5 inch",
-    "docsPath": "/screens/crowpanel-5inch",
-    "screenSize": "5 inches",
-    "resolution": "800 x 480",
-    "orientation": "Landscape"
-   },
-   "layout": {
-    "cols": 5,
-    "rows": 3,
-    "firmwareGrid": "5x3",
-    "portraitCols": 3
-   },
-   "rotation": {
-    "enabled": true,
-    "options": [
-     "0",
-     "90",
-     "180",
-     "270"
-    ],
-    "displayOffset": 0
-   },
-   "web": {
-    "dragMode": "swap",
-    "dragAnimation": true,
-    "screen": {
-     "width": "100%",
-     "aspect": "800/480"
-    },
-    "portrait": {
-     "cols": 3,
-     "rows": 5,
-     "screen": {
-      "width": "60%",
-      "aspect": "480/800"
-     }
-    },
-    "topbar": {
-     "height": 3.2,
-     "padding": "0.39cqw",
-     "fontSize": 1.95
-    },
-    "grid": {
-     "top": 4.4,
-     "compactTop": 0.49,
-     "left": 0.49,
-     "right": 0.49,
-     "bottom": 0.49,
-     "gap": 0.76,
-     "fr": "1fr"
-    },
-    "btn": {
-     "radius": 0.78,
-     "padding": 1.37,
-     "iconSize": 4.69,
-     "labelSize": 1.8,
-     "labelLines": 2,
-     "labelLinesDouble": 3
-    },
-    "emptyCell": {
-     "radius": 0.78
-    },
-    "sensorBadge": {
-     "top": 1,
-     "right": 1,
-     "fontSize": 1.6
-    },
-    "subpageBadge": {
-     "bottom": 1,
-     "right": 1,
-     "fontSize": 2
+    "guition-esp32-p4-jc1060p470-v3": {
+      "slots": 15,
+      "capabilities": {
+        "imageSlots": 6
+      },
+      "public": {
+        "name": "Guition JC1060P470 V3 (production silicon)",
+        "docsPath": "/screens/jc1060p470-v3",
+        "screenSize": "7 inches",
+        "resolution": "1024 x 600",
+        "orientation": "Landscape"
+      },
+      "layout": {
+        "cols": 5,
+        "rows": 3,
+        "firmwareGrid": "3x5",
+        "portraitCols": 3
+      },
+      "rotation": {
+        "enabled": true,
+        "options": [
+          "0",
+          "90",
+          "180",
+          "270"
+        ],
+        "displayOffset": 180,
+        "rotateWidthCompensation": true
+      },
+      "web": {
+        "dragMode": "swap",
+        "dragAnimation": true,
+        "screen": {
+          "width": "100%",
+          "aspect": "1024/600"
+        },
+        "portrait": {
+          "cols": 3,
+          "rows": 5,
+          "screen": {
+            "width": "59%",
+            "aspect": "600/1024"
+          }
+        },
+        "topbar": {
+          "padding": "0.39cqw"
+        },
+        "grid": {
+          "fr": "1fr"
+        },
+        "btn": {
+          "labelLines": 2,
+          "labelLinesDouble": 3
+        },
+        "sensorBadge": {
+          "top": 1,
+          "right": 1,
+          "fontSize": 1.6
+        },
+        "continuousCorners": true
+      },
+      "firmware": {
+        "build": {
+          "chip": "ESP32-P4"
+        },
+        "fonts": {
+          "icon": "font_icon_main",
+          "sensor": "font_number_value",
+          "largeSensor": "font_number_value_large",
+          "mediaTitle": "font_text_title",
+          "mediaControlTitle": "font_cover_art_title",
+          "mediaCoverArtTitle": "font_cover_art_title",
+          "mediaCoverArtArtist": "font_cover_art_artist",
+          "volumeNumber": "font_number_value_large",
+          "volumeLabel": "font_text_large",
+          "climateCardIcon": "font_icon_card",
+          "subpageChevron": "font_icon_status",
+          "climateOptionTitle": "font_text_body",
+          "climateOptionValue": "font_text_body",
+          "smallText": "font_text_small"
+        },
+        "display": {
+          "wrapTallLabels": true,
+          "widthCompensationPercent": 95,
+          "textWidthCompensationPercent": 100,
+          "volumeWidthCompensationPercent": 95,
+          "refreshRebuildsSubpages": true,
+          "mediaArtworkWidthCompensationPercent": 98,
+          "modal": {
+            "layoutFamily": "wide-landscape",
+            "density": "comfortable",
+            "memoryTier": "standard",
+            "baseTouchTarget": 57
+          },
+          "coverArt": {
+            "cover_art_size": "600",
+            "cover_art_decode_size": "600",
+            "cover_art_x": "0",
+            "cover_art_y": "0",
+            "cover_art_accent_x": "585",
+            "cover_art_accent_y": "0",
+            "cover_art_accent_width": "439",
+            "cover_art_accent_height": "600",
+            "cover_art_accent_bg_opa": "100%",
+            "cover_art_accent_opa": "100%",
+            "cover_art_panel_x": "615",
+            "cover_art_panel_y": "34",
+            "cover_art_panel_width": "377",
+            "cover_art_panel_height": "430",
+            "cover_art_panel_pad_top": "0",
+            "cover_art_panel_pad_bottom": "0",
+            "cover_art_panel_pad_left": "0",
+            "cover_art_panel_pad_right": "0",
+            "cover_art_panel_pad_row": "0",
+            "cover_art_title_font": "font_cover_art_title",
+            "cover_art_title_max_height": "260",
+            "cover_art_title_line_space": "-8",
+            "cover_art_artist_font": "font_cover_art_artist",
+            "cover_art_artist_pad_top": "10",
+            "cover_art_artist_long_mode": "dot",
+            "cover_art_time_font": "font_cover_art_time",
+            "cover_art_time_pad_top": "14",
+            "cover_art_progress_width": "1024",
+            "cover_art_progress_height": "4",
+            "cover_art_text_color": "0xFFFFFF",
+            "cover_art_square_overlay": "false",
+            "cover_art_live_image_updates": "false"
+          }
+        },
+        "package": {
+          "firmwareVersion": "dev",
+          "substitutions": {
+            "screen_width": "\"1024\"",
+            "screen_height": "\"600\"",
+            "content_width": "\"550\"",
+            "setup_icon_font_id": "font_icon_main",
+            "setup_title_font_id": "font_text_title",
+            "setup_body_font_id": "font_text_body",
+            "setup_pad_row": "\"20\"",
+            "setup_loading_pad_row": "\"40\"",
+            "setup_action_button_width": "\"200\"",
+            "setup_action_button_height": "\"56\"",
+            "setup_action_button_radius": "\"12\"",
+            "icon_font": "font_icon_main",
+            "subpage_chevron_font": "font_icon_status",
+            "label_font": "font_text_body",
+            "media_title_font": "font_text_title",
+            "unit_font": "font_text_body",
+            "sensor_value_font": "font_number_value",
+            "padding": "16px",
+            "radius": "32px",
+            "main_page_card_gap": "\"10\"",
+            "main_page_pad_top": "\"42\"",
+            "main_page_compact_pad_top": "\"5\"",
+            "clock_bar_item_gap": "\"80\"",
+            "clock_bar_visual_gap": "\"10\"",
+            "clock_font_size": "\"200\"",
+            "clock_cx": "\"512\"",
+            "clock_cy": "\"300\"",
+            "screen_saver_clock_min_brightness": "\"1\"",
+            "screen_saver_clock_default_brightness": "\"35\"",
+            "screen_schedule_clock_min_brightness": "\"1\"",
+            "screen_schedule_clock_default_brightness": "\"10\"",
+            "card_curve_small_radius": "8px",
+            "card_curve_medium_radius": "20px",
+            "button_radius": "10px"
+          },
+          "deviceFontPackageKey": "fonts_device",
+          "networkCoprocessor": true,
+          "esp32C6FirmwareUpdate": true,
+          "ethernetSelectable": true,
+          "backlightPwmFrequency": {
+            "wifi": "20000Hz",
+            "ethernet": "20000Hz"
+          },
+          "apiOpenModalAction": true
+        }
+      }
     }
-   },
-   "firmware": {
-    "build": {
-     "chip": "ESP32-S3"
-    },
-    "fonts": {
-     "icon": "font_icon_main",
-     "sensor": "font_number_value",
-     "largeSensor": "font_number_value_large",
-     "mediaTitle": "font_text_title",
-     "volumeNumber": "font_number_modal",
-     "volumeLabel": "font_text_body",
-     "climateCardIcon": "font_icon_card",
-     "subpageChevron": "font_icon_status",
-     "climateOptionTitle": "font_text_body",
-     "climateOptionValue": "font_text_small",
-     "tiny": "font_text_small"
-    },
-    "display": {
-     "wrapTallLabels": false,
-     "subpageChevronX": 3,
-     "subpageChevronY": -2,
-     "subpageChevronTextWidthPercent": 96,
-     "volumeWidthCompensationPercent": 95,
-     "imageCardDownloaders": 0,
-     "coverArt": {
-      "cover_art_size": "480",
-      "cover_art_decode_size": "480",
-      "cover_art_x": "0",
-      "cover_art_y": "0",
-      "cover_art_accent_x": "480",
-      "cover_art_accent_y": "0",
-      "cover_art_accent_width": "320",
-      "cover_art_accent_height": "480",
-      "cover_art_accent_bg_opa": "100%",
-      "cover_art_accent_opa": "100%",
-      "cover_art_panel_x": "496",
-      "cover_art_panel_y": "24",
-      "cover_art_panel_width": "288",
-      "cover_art_panel_height": "432",
-      "cover_art_panel_pad_top": "0",
-      "cover_art_panel_pad_bottom": "0",
-      "cover_art_panel_pad_left": "0",
-      "cover_art_panel_pad_right": "0",
-      "cover_art_panel_pad_row": "0",
-      "cover_art_title_font": "font_cover_art_title",
-      "cover_art_title_max_height": "300",
-      "cover_art_title_line_space": "0",
-      "cover_art_artist_font": "font_cover_art_artist",
-      "cover_art_artist_pad_top": "6",
-      "cover_art_artist_long_mode": "dot",
-      "cover_art_time_font": "font_cover_art_time",
-      "cover_art_time_pad_top": "12",
-      "cover_art_progress_width": "800",
-      "cover_art_progress_height": "4",
-      "cover_art_text_color": "0xFFFFFF",
-      "cover_art_square_overlay": "false",
-      "cover_art_live_image_updates": "false"
-     }
-    },
-    "package": {
-     "firmwareVersion": "dev",
-     "firmwareUpdateDisabled": true,
-     "subpageConfigChunks": 4,
-     "substitutions": {
-      "screen_width": "\"800\"",
-      "screen_height": "\"480\"",
-      "content_width": "\"680\"",
-      "setup_icon_font_id": "font_icon_main",
-      "setup_title_font_id": "font_text_title",
-      "setup_body_font_id": "font_text_body",
-      "setup_pad_row": "\"20\"",
-      "setup_loading_pad_row": "\"40\"",
-      "setup_action_button_width": "\"200\"",
-      "setup_action_button_height": "\"56\"",
-      "setup_action_button_radius": "\"12\"",
-      "icon_font": "font_icon_main",
-      "subpage_chevron_font": "font_icon_status",
-      "label_font": "font_text_body",
-      "media_title_font": "font_text_title",
-      "unit_font": "font_text_body",
-      "sensor_value_font": "font_number_value",
-      "padding": "14px",
-      "radius": "10px",
-      "main_page_pad_top": "\"42\"",
-      "main_page_compact_pad_top": "\"5\"",
-      "clock_font_size": "\"160\"",
-      "clock_cx": "\"400\"",
-      "clock_cy": "\"240\"",
-      "main_page_card_gap": "\"10\"",
-      "clock_bar_item_gap": "\"96\"",
-      "clock_bar_visual_gap": "\"12\"",
-      "screen_saver_clock_min_brightness": "\"1\"",
-      "screen_saver_clock_default_brightness": "\"35\"",
-      "screen_schedule_clock_min_brightness": "\"1\"",
-      "screen_schedule_clock_default_brightness": "\"10\""
-     },
-     "deviceFontPackageKey": "fonts_device"
-    }
-   }
-  }
   }
 }

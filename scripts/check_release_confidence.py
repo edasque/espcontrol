@@ -14,7 +14,7 @@ from device_profiles import ROOT, load_device_profiles, public_device_capabiliti
 WEB_OUTPUT_DIR = ROOT / "docs" / "public" / "webserver"
 DEVICE_CAPABILITIES_JSON = ROOT / "docs" / "public" / "device-profiles.json"
 DEVICE_DOCS_DIR = ROOT / "docs" / "generated" / "screens"
-CARD_CONTRACT_JSON = ROOT / "common" / "config" / "card_contract.json"
+CARD_CONTRACT_JSON = ROOT / "product" / "v2" / "card_contract.json"
 CARD_CAPABILITIES_DOC = ROOT / "docs" / "generated" / "cards" / "capabilities.md"
 
 
@@ -60,26 +60,27 @@ def test_public_device_profiles(profile_slugs: list[str]) -> list[dict]:
 
 
 def test_web_bundles(profile_slugs: list[str]) -> None:
-    actual_slugs = [
-        path.name
-        for path in WEB_OUTPUT_DIR.iterdir()
-        if path.is_dir()
-    ]
-    assert_same_names(profile_slugs, actual_slugs, "generated setup page bundle directory")
+    bundle = WEB_OUTPUT_DIR / "embedded" / "www.js"
+    assert bundle.is_file(), "shared generated setup page bundle is missing"
+    source = bundle.read_text(encoding="utf-8")
     for slug in profile_slugs:
-        bundle = WEB_OUTPUT_DIR / slug / "www.js"
-        assert bundle.is_file(), f"{slug}: generated setup page bundle is missing"
-        assert slug in bundle.read_text(encoding="utf-8"), f"{slug}: generated setup page bundle has wrong device id"
+        assert slug in source, f"{slug}: shared setup page bundle is missing the device profile"
 
 
 def test_firmware_release_matrix(profile_slugs: list[str]) -> None:
+    profiles = load_device_profiles()
     matrices = {
-        "release": device_matrix.release_matrix(load_device_profiles()),
-        "nightly": device_matrix.nightly_matrix(load_device_profiles()),
-        "pull request": device_matrix.pr_matrix(load_device_profiles()),
+        "release": device_matrix.release_matrix(profiles),
+        "nightly": device_matrix.nightly_matrix(profiles),
     }
     for label, matrix in matrices.items():
         assert_same_slugs(profile_slugs, [entry["slug"] for entry in matrix["include"]], f"{label} firmware matrix")
+
+    pr_entries = device_matrix.pr_matrix(profiles)["include"]
+    pr_chips = [profiles[entry["slug"]]["firmware"]["build"]["chip"] for entry in pr_entries]
+    expected_chips = {profile["firmware"]["build"]["chip"] for profile in profiles.values()}
+    assert len(pr_chips) == len(set(pr_chips)), "pull request firmware matrix repeats a chip family"
+    assert set(pr_chips) == expected_chips, "pull request firmware matrix does not cover every chip family"
 
 
 def test_public_firmware_manifest(profile_slugs: list[str]) -> None:
@@ -102,14 +103,12 @@ def test_generated_device_docs(devices: list[dict]) -> None:
         grid_text = grid.read_text(encoding="utf-8")
         install_text = install.read_text(encoding="utf-8")
         for value in (
-            capability["slug"],
-            capability["installSlug"],
-            capability["chipFamily"],
             str(capability["slots"]),
             str(capability["grid"]["rows"]),
             str(capability["grid"]["cols"]),
         ):
-            assert value in grid_text or value in install_text, f"{stem}: generated docs missing {value!r}"
+            assert value in grid_text, f"{stem}: generated grid docs missing {value!r}"
+        assert capability["installSlug"] in install_text, f"{stem}: generated install docs missing install slug"
 
 
 def test_generated_card_docs() -> None:

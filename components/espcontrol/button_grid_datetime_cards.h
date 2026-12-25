@@ -1,5 +1,10 @@
 #pragma once
 
+#include "external_memory_allocator.h"
+#include "calendar_state_events.h"
+#include "timezone_state_events.h"
+#include "page_scene_selection.h"
+
 // Internal implementation detail for button_grid.h. Include button_grid.h from device YAML.
 
 struct CalendarCardRef {
@@ -10,8 +15,10 @@ struct CalendarCardRef {
 };
 
 inline CalendarCardRef *calendar_card_refs() {
-  static CalendarCardRef refs[MAX_GRID_SLOTS + MAX_SUBPAGE_ITEMS];
-  return refs;
+  // Fixed capacity keeps card references stable while storing metadata in PSRAM.
+  static std::vector<CalendarCardRef, EspControlExternalAllocator<CalendarCardRef>>
+      refs(MAX_GRID_SLOTS + MAX_SUBPAGE_ITEMS);
+  return refs.data();
 }
 
 inline int &calendar_card_count() {
@@ -45,12 +52,32 @@ inline bool calendar_card_shows_time(const ParsedCfg &p) {
 inline void apply_calendar_card_text(const CalendarCardRef &ref,
                                      const CalendarDateState &state);
 
+inline bool calendar_card_ref_ready(const CalendarCardRef &ref) {
+  if (!ref.value_lbl || !ref.unit_lbl || !ref.label_lbl) return false;
+  return lv_obj_is_valid(ref.value_lbl) &&
+         lv_obj_is_valid(ref.unit_lbl) &&
+         lv_obj_is_valid(ref.label_lbl);
+}
+
+inline void compact_calendar_card_refs() {
+  CalendarCardRef *refs = calendar_card_refs();
+  int &count = calendar_card_count();
+  int write_index = 0;
+  for (int read_index = 0; read_index < count; read_index++) {
+    if (!calendar_card_ref_ready(refs[read_index])) continue;
+    if (write_index != read_index) refs[write_index] = refs[read_index];
+    write_index++;
+  }
+  count = write_index;
+}
+
 inline void reset_calendar_cards() {
   calendar_card_count() = 0;
 }
 
 inline void register_calendar_card(lv_obj_t *value_lbl, lv_obj_t *unit_lbl,
                                    lv_obj_t *label_lbl, bool show_time) {
+  compact_calendar_card_refs();
   int &count = calendar_card_count();
   if (count >= MAX_GRID_SLOTS + MAX_SUBPAGE_ITEMS) {
     ESP_LOGW("calendar", "Too many calendar cards; skipping date updates");
@@ -97,13 +124,18 @@ inline void apply_calendar_card_text(const CalendarCardRef &ref,
     value_text = value_buf;
     label_text = calendar_month_name(state.month);
   }
-  if (ref.value_lbl) lv_label_set_text(ref.value_lbl, value_text);
-  if (ref.unit_lbl) lv_label_set_text(ref.unit_lbl, unit_text);
-  if (ref.label_lbl) lv_label_set_text(ref.label_lbl, label_text);
+  if (ref.value_lbl) lv_label_set_display_text(ref.value_lbl, value_text);
+  if (ref.unit_lbl) lv_label_set_display_text(ref.unit_lbl, unit_text);
+  if (ref.label_lbl) lv_label_set_display_text(ref.label_lbl, label_text);
 }
 
 inline void refresh_calendar_cards() {
+  if (espcontrol::pooled_application_selected()) {
+    if (auto *scene = espcontrol::application_scene_navigation()) scene->refresh_content();
+    return;
+  }
   CalendarDateState &state = calendar_date_state();
+  compact_calendar_card_refs();
   CalendarCardRef *refs = calendar_card_refs();
   int count = calendar_card_count();
   for (int i = 0; i < count; i++) {
@@ -122,7 +154,9 @@ inline void update_calendar_cards(bool valid, int day, int month) {
     state.use_12h = false;
   }
 
-  refresh_calendar_cards();
+  const auto events = espcontrol::calendar_state_events();
+  if (events.date) events.date(events.owner, valid, day, month);
+  if (!espcontrol::pooled_application_selected()) refresh_calendar_cards();
 }
 
 inline void update_calendar_cards_time(bool valid, int day, int month,
@@ -142,7 +176,9 @@ inline void update_calendar_cards_time(bool valid, int day, int month,
     state.month = month;
   }
 
-  refresh_calendar_cards();
+  const auto events = espcontrol::calendar_state_events();
+  if (events.time) events.time(events.owner, valid, day, month, hour, minute, use_12h);
+  if (!espcontrol::pooled_application_selected()) refresh_calendar_cards();
 }
 
 inline bool parse_calendar_date_text(const std::string &value, int &day, int &month) {
@@ -205,6 +241,12 @@ inline std::string calendar_date_entity_or_default(const std::string &entity_id)
 inline void subscribe_calendar_date_source(const std::string &entity_id) {
   std::string source = calendar_date_entity_or_default(entity_id);
   static std::vector<std::string> subscribed;
+  static uint32_t subscribed_generation = 0;
+  const uint32_t generation = ha_subscription_generation();
+  if (subscribed_generation != generation) {
+    subscribed.clear();
+    subscribed_generation = generation;
+  }
   for (const auto &existing : subscribed) {
     if (existing == source) return;
   }
@@ -226,9 +268,23 @@ struct TimezoneCardRef {
   bool show_label;
 };
 
+struct TimezoneCardState {
+  bool valid = false;
+  time_t epoch = 0;
+  std::string active_timezone;
+  bool use_12h = false;
+};
+
+inline TimezoneCardState &timezone_card_state() {
+  static TimezoneCardState state;
+  return state;
+}
+
 inline TimezoneCardRef *timezone_card_refs() {
-  static TimezoneCardRef refs[MAX_GRID_SLOTS + MAX_SUBPAGE_ITEMS];
-  return refs;
+  // Fixed capacity keeps card references stable while storing metadata in PSRAM.
+  static std::vector<TimezoneCardRef, EspControlExternalAllocator<TimezoneCardRef>>
+      refs(MAX_GRID_SLOTS + MAX_SUBPAGE_ITEMS);
+  return refs.data();
 }
 
 inline int &timezone_card_count() {
@@ -283,9 +339,28 @@ inline void apply_timezone_card_text(const TimezoneCardRef &ref,
     }
   }
 
-  if (ref.value_lbl) lv_label_set_text(ref.value_lbl, value_text);
-  if (ref.unit_lbl) lv_label_set_text(ref.unit_lbl, unit_text);
-  if (ref.label_lbl) lv_label_set_text(ref.label_lbl, label.c_str());
+  if (ref.value_lbl) lv_label_set_display_text(ref.value_lbl, value_text);
+  if (ref.unit_lbl) lv_label_set_display_text(ref.unit_lbl, unit_text);
+  if (ref.label_lbl) lv_label_set_display_text(ref.label_lbl, label.c_str());
+}
+
+inline bool timezone_card_ref_ready(const TimezoneCardRef &ref) {
+  if (!ref.value_lbl || !ref.unit_lbl || !ref.label_lbl) return false;
+  return lv_obj_is_valid(ref.value_lbl) &&
+         lv_obj_is_valid(ref.unit_lbl) &&
+         lv_obj_is_valid(ref.label_lbl);
+}
+
+inline void compact_timezone_card_refs() {
+  TimezoneCardRef *refs = timezone_card_refs();
+  int &count = timezone_card_count();
+  int write_index = 0;
+  for (int read_index = 0; read_index < count; read_index++) {
+    if (!timezone_card_ref_ready(refs[read_index])) continue;
+    if (write_index != read_index) refs[write_index] = refs[read_index];
+    write_index++;
+  }
+  count = write_index;
 }
 
 inline void register_timezone_card(lv_obj_t *value_lbl, lv_obj_t *unit_lbl,
@@ -293,68 +368,34 @@ inline void register_timezone_card(lv_obj_t *value_lbl, lv_obj_t *unit_lbl,
                                    const std::string &timezone,
                                    const std::string &label,
                                    bool show_label = true) {
+  compact_timezone_card_refs();
   int &count = timezone_card_count();
   if (count >= MAX_GRID_SLOTS + MAX_SUBPAGE_ITEMS) {
     ESP_LOGW("timezone", "Too many timezone cards; skipping time updates");
     return;
   }
   timezone_card_refs()[count++] = {value_lbl, unit_lbl, label_lbl, timezone, label, show_label};
-  apply_timezone_card_text(timezone_card_refs()[count - 1], false, 0, timezone, false);
+  const TimezoneCardState &state = timezone_card_state();
+  apply_timezone_card_text(timezone_card_refs()[count - 1], state.valid,
+                           state.epoch, state.active_timezone, state.use_12h);
 }
 
 inline void update_timezone_cards(bool valid,
                                   time_t epoch,
                                   const std::string &active_timezone,
                                   bool use_12h) {
+  TimezoneCardState &state = timezone_card_state();
+  state.valid = valid;
+  state.epoch = epoch;
+  state.active_timezone = active_timezone;
+  state.use_12h = use_12h;
+  const auto& events = espcontrol::timezone_state_events();
+  if (events.update) events.update(events.owner, valid, epoch, active_timezone, use_12h);
+  if (espcontrol::pooled_application_selected()) return;
+  compact_timezone_card_refs();
   TimezoneCardRef *refs = timezone_card_refs();
   int count = timezone_card_count();
   for (int i = 0; i < count; i++) {
     apply_timezone_card_text(refs[i], valid, epoch, active_timezone, use_12h);
   }
-}
-
-inline void setup_calendar_card(BtnSlot &s, const ParsedCfg &p,
-                                bool has_sensor_color, uint32_t sensor_val) {
-  if (has_sensor_color) {
-    lv_obj_set_style_bg_color(s.btn, lv_color_hex(sensor_val),
-      static_cast<lv_style_selector_t>(LV_PART_MAIN) | static_cast<lv_style_selector_t>(LV_STATE_DEFAULT));
-  }
-  lv_obj_clear_flag(s.btn, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_flag(s.icon_lbl, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_clear_flag(s.sensor_container, LV_OBJ_FLAG_HIDDEN);
-  lv_label_set_text(s.sensor_lbl, "--");
-  lv_label_set_text(s.unit_lbl, "");
-  lv_label_set_text(s.text_lbl, espcontrol_i18n("Date"));
-  register_calendar_card(s.sensor_lbl, s.unit_lbl, s.text_lbl, calendar_card_shows_time(p));
-}
-
-inline void setup_timezone_card(BtnSlot &s, const ParsedCfg &p,
-                                bool has_sensor_color, uint32_t sensor_val) {
-  if (has_sensor_color) {
-    lv_obj_set_style_bg_color(s.btn, lv_color_hex(sensor_val),
-      static_cast<lv_style_selector_t>(LV_PART_MAIN) | static_cast<lv_style_selector_t>(LV_STATE_DEFAULT));
-  }
-  lv_obj_clear_flag(s.btn, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_flag(s.icon_lbl, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_clear_flag(s.sensor_container, LV_OBJ_FLAG_HIDDEN);
-  lv_label_set_text(s.sensor_lbl, "--:--");
-  lv_label_set_text(s.unit_lbl, "");
-  std::string label = p.label.empty() ? timezone_city_label(p.entity) : p.label;
-  lv_label_set_text(s.text_lbl, label.c_str());
-  register_timezone_card(s.sensor_lbl, s.unit_lbl, s.text_lbl, p.entity, p.label);
-}
-
-inline void setup_clock_card(BtnSlot &s, const ParsedCfg &p,
-                             bool has_sensor_color, uint32_t sensor_val) {
-  if (has_sensor_color) {
-    lv_obj_set_style_bg_color(s.btn, lv_color_hex(sensor_val),
-      static_cast<lv_style_selector_t>(LV_PART_MAIN) | static_cast<lv_style_selector_t>(LV_STATE_DEFAULT));
-  }
-  lv_obj_clear_flag(s.btn, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_flag(s.icon_lbl, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_clear_flag(s.sensor_container, LV_OBJ_FLAG_HIDDEN);
-  lv_label_set_text(s.sensor_lbl, "--:--");
-  lv_label_set_text(s.unit_lbl, "");
-  lv_label_set_text(s.text_lbl, "");
-  register_timezone_card(s.sensor_lbl, s.unit_lbl, s.text_lbl, p.entity, "", false);
 }

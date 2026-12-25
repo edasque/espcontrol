@@ -1,0 +1,175 @@
+// Every card type a device profile advertises must either prepare in the
+// native renderer or degrade to the inert "Unavailable" placeholder, on the
+// main grid and inside subpages. A known type that fails preparation fails the
+// whole configuration, which leaves the panel's screen blank.
+#include <array>
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "button_grid_card_runtime.h"
+#include "nested_page_fixture.h"
+#include "page_basic_card.h"
+#include "page_card_dependencies.h"
+
+using namespace espcontrol;
+using namespace espcontrol::pages;
+
+namespace {
+struct CardModeFixture {
+  const char* name;
+  std::array<std::string_view, 9> fields;
+};
+constexpr CardModeFixture card_modes[] = {
+// @card-mode-fixtures
+};
+struct Sink final : PageDependencySink {
+  bool add(CardId, std::string_view, std::string_view) override { return true; }
+};
+struct TextPool final : BasicCardTextSink {
+  bool copy(std::string_view value, std::string_view& stored) override {
+    if (value.size() > text.size() - used) return false;
+    std::memcpy(text.data() + used, value.data(), value.size());
+    stored = {text.data() + used, value.size()};
+    used += value.size();
+    return true;
+  }
+  std::array<char, 16384> text{};
+  size_t used{0};
+};
+
+// Root page: the mode's card in slot 1 next to a folder in slot 2. The
+// folder's page holds the same card in slot 2 (first-level subpage).
+std::vector<test::Row> graph(const DeviceUiLimits& limits, const CardModeFixture& mode, bool main, bool subpage) {
+  auto rows = test::authored(limits);
+  for (auto& row : rows) {
+    if (row.kind == test::K::STRING && row.id == 71) row.text = main ? "1,2" : "2";
+    if (row.kind == test::K::STRING && row.id == 72) row.text = subpage ? "B,1,2" : "B,1";
+  }
+  test::Row card;
+  card.kind = test::K::CARD;
+  for (size_t field = 0; field < mode.fields.size(); ++field) {
+    if (mode.fields[field].empty()) continue;
+    card.field_mask |= 1 << field;
+    card.fields[field] = static_cast<uint16_t>(100 + field);
+  }
+  if (main) {
+    card.id = 60020;
+    card.first = 0;
+    card.second = 1;
+    rows.push_back(card);
+  }
+  if (subpage) {
+    card.id = 60021;
+    card.first = 63000;
+    card.second = 2;
+    rows.push_back(card);
+  }
+  for (size_t field = 0; field < mode.fields.size(); ++field) {
+    if (mode.fields[field].empty()) continue;
+    test::Row row;
+    row.kind = test::K::STRING;
+    row.id = static_cast<uint16_t>(100 + field);
+    row.text = mode.fields[field];
+    rows.push_back(row);
+    if (field == 0 || field == 4) {
+      row.kind = test::K::ENTITY;
+      row.first = row.id;
+      row.text = {};
+      rows.push_back(row);
+    }
+  }
+  if (mode.fields[8].find("state_entity=sensor.example") != std::string_view::npos ||
+      mode.fields[8].find("battery_entity=sensor.example") != std::string_view::npos) {
+    test::Row source;
+    source.kind = test::K::STRING;
+    source.id = 120;
+    source.text = "sensor.example";
+    rows.push_back(source);
+    source.kind = test::K::ENTITY;
+    source.first = source.id;
+    source.text = {};
+    rows.push_back(source);
+  }
+  return rows;
+}
+
+size_t checked = 0, placeholders = 0;
+void check(const DeviceUiLimits& limits, const CardModeFixture& mode, bool main, bool subpage) {
+  test::NativeGraphFixture fixture(limits, graph(limits, mode, main, subpage));
+  const auto& store = fixture.store;
+  Sink sink;
+  if (!PageCardDependencies().enumerate(store, sink)) {
+    std::fprintf(stderr, "%s: %s dependencies failed (%s)\n", limits.device_profile, mode.name,
+                 main ? "main grid" : "subpage");
+    std::abort();
+  }
+  size_t seen = 0;
+  for (CardId id = 0; id < store.card_count(); ++id) {
+    const auto* card = store.card(id);
+    if (store.field(*card, CardField::TYPE) != mode.fields[6] ||
+        store.field(*card, CardField::ENTITY) != mode.fields[0] ||
+        store.field(*card, CardField::LABEL) != mode.fields[1] ||
+        store.field(*card, CardField::OPTIONS) != mode.fields[8])
+      continue;
+    ++seen;
+    BasicCardDefinition definition;
+    TextPool text;
+    if (!prepare_basic_card(store, id, definition, &text)) {
+      std::fprintf(stderr, "%s: %s could not be prepared (card %u, %s)\n", limits.device_profile, mode.name, id,
+                   main ? "main grid" : "subpage");
+      std::abort();
+    }
+    const bool placeholder = definition.kind == BasicCardKind::EMPTY && definition.default_label &&
+                             std::string_view(definition.default_label) == "Unavailable";
+    if (definition.kind == BasicCardKind::EMPTY && !placeholder && mode.fields[6] != "") {
+      std::fprintf(stderr, "%s: %s prepared as an empty card\n", limits.device_profile, mode.name);
+      std::abort();
+    }
+    placeholders += placeholder;
+    ++checked;
+  }
+  if (seen != size_t(main) + size_t(subpage)) {
+    std::fprintf(stderr, "%s: %s found %zu cards of its type (%s)\n", limits.device_profile, mode.name, seen,
+                 main ? "main grid" : "subpage");
+    std::abort();
+  }
+}
+}  // namespace
+
+int main() {
+  bool calendar = false, solar = false;
+  for (const auto& limits : DEVICE_UI_PROFILES) {
+    for (const auto& mode : card_modes) {
+      const auto type = std::string(mode.fields[6]);
+      if (type == "subpage") continue;
+      const bool main = limits.supports_card_type(type.c_str(), false);
+      const bool subpage = limits.supports_card_type(type.c_str(), true);
+      if (!main && !subpage) continue;
+      if (main) check(limits, mode, true, false);
+      if (subpage) check(limits, mode, false, true);
+      calendar |= type == "ha_calendar";
+      solar |= type == "solar";
+      // The fork's Calendar and Solar cards are native now; they must not
+      // degrade to the placeholder.
+      if (type == "ha_calendar" || type == "solar") {
+        const auto kind = type == "solar" ? BasicCardKind::SOLAR : BasicCardKind::HA_CALENDAR;
+        test::NativeGraphFixture fixture(limits, graph(limits, mode, main, subpage));
+        for (CardId id = 0; id < fixture.store.card_count(); ++id) {
+          BasicCardDefinition definition;
+          if (fixture.store.field(*fixture.store.card(id), CardField::TYPE) != type) continue;
+          assert(prepare_basic_card(fixture.store, id, definition) && definition.kind == kind);
+        }
+      }
+    }
+  }
+  assert(calendar && solar);
+  std::printf("card_type_coverage_test: %zu cards checked, %zu placeholders\n", checked, placeholders);
+  // Every advertised card type now has a native renderer.
+  assert(placeholders == 0);
+  return 0;
+}

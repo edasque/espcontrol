@@ -10,7 +10,7 @@ import sys
 from product_schema import CARD_CONTRACT_JSON, ROOT, load_card_contract, validate_card_contract
 
 
-CARD_CONTRACT_JS = ROOT / "src" / "webserver" / "modules" / "card_contract_generated.js"
+CARD_CONTRACT_TS = ROOT / "src" / "webserver" / "generated" / "card_contract.ts"
 CARD_CONTRACT_H = ROOT / "components" / "espcontrol" / "button_grid_contract_generated.h"
 CARD_CAPABILITY_DOCS = ROOT / "docs" / "generated" / "cards" / "capabilities.md"
 OPTION_CONSTANT_RE = re.compile(r'^constexpr const char \*(CARD_CONTRACT_OPTION_NAME_[A-Z0-9_]+) = ("(?:[^"\\]|\\.)*");$', re.M)
@@ -44,6 +44,17 @@ def option_constant_name(option_name: str) -> str:
     return f"CARD_CONTRACT_OPTION_NAME_{normalized}"
 
 
+def runtime_enum_name(value: str, empty_name: str = "SWITCH") -> str:
+    if not value:
+        return empty_name
+    return re.sub(r"[^A-Za-z0-9]+", "_", value).strip("_").upper()
+
+
+def runtime_capability_enum_name(value: str) -> str:
+    words = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value)
+    return f"CAPABILITY_{runtime_enum_name(words)}"
+
+
 def header_option_constants(header: str) -> dict[str, str]:
     return {
         name: json.loads(value)
@@ -55,35 +66,58 @@ def assert_contains(text: str, needle: str, label: str) -> None:
     assert needle in text, f"{label} missing {needle!r}"
 
 
-def assert_js_contract(data: dict, js: str) -> None:
+def assert_ts_contract(data: dict, ts: str) -> None:
     assert_contains(
-        js,
-        f"var CARD_CONFIG_FIELDS = {json.dumps(data['fields'])};",
-        "web card contract",
+        ts,
+        f"export const CARD_CONTRACT_VERSION = {data['contractVersion']} as const;",
+        "typed web card contract version",
     )
     assert_contains(
-        js,
-        f"var CARD_CONTRACT_OPTION_NAMES = {json.dumps(option_names(data), indent=2)};",
-        "web card contract option names",
+        ts,
+        "export const CARD_CONTRACT_MIGRATION_ACTIONS:",
+        "typed web card contract migration actions",
     )
+    for hook in data["normalizationHooks"]:
+        assert_contains(ts, json.dumps(hook), f"typed web card contract hook {hook}")
+    assert_contains(
+        ts,
+        f"export const CARD_CONFIG_FIELDS = {json.dumps(data['fields'])} as const",
+        "typed web card contract",
+    )
+    assert_contains(
+        ts,
+        f"export const CARD_CONTRACT_OPTION_NAMES: Readonly<Record<string, string>> = {json.dumps(option_names(data), indent=2)};",
+        "typed web card contract option names",
+    )
+    assert_contains(
+        ts,
+        f"export const CARD_RUNTIME_SPECS: Readonly<Record<string, CardRuntimeSpec>> = {json.dumps(data['runtime']['specs'], indent=2)};",
+        "typed web card runtime registry",
+    )
+    assert_contains(ts, "export function resolveCardRuntimeSpec(config: CardConfig)", "typed web card runtime resolver")
     for card_type, card in data["cards"].items():
-        assert_contains(js, json.dumps(card_type), f"web card contract card {card_type_name(card_type)}")
-        assert_contains(js, json.dumps(card["label"]), f"web card contract card {card_type_name(card_type)} label")
+        assert_contains(ts, json.dumps(card_type), f"web card contract card {card_type_name(card_type)}")
+        assert_contains(ts, json.dumps(card["label"]), f"web card contract card {card_type_name(card_type)} label")
         for field, value in card["default"].items():
-            assert_contains(js, json.dumps(field), f"web card contract card {card_type_name(card_type)} default field {field}")
+            assert_contains(ts, json.dumps(field), f"web card contract card {card_type_name(card_type)} default field {field}")
             if value:
-                assert_contains(js, json.dumps(value), f"web card contract card {card_type_name(card_type)} default value {field}")
+                assert_contains(ts, json.dumps(value), f"web card contract card {card_type_name(card_type)} default value {field}")
     for alias, target in data.get("migrationAliases", {}).items():
-        assert_contains(js, json.dumps(alias), f"web card contract migration alias {alias}")
+        assert_contains(ts, json.dumps(alias), f"web card contract migration alias {alias}")
         for field, value in target.items():
-            assert_contains(js, json.dumps(field), f"web card contract migration alias {alias} field {field}")
-            assert_contains(js, json.dumps(value), f"web card contract migration alias {alias} value {field}")
+            assert_contains(ts, json.dumps(field), f"web card contract migration alias {alias} field {field}")
+            assert_contains(ts, json.dumps(value), f"web card contract migration alias {alias} value {field}")
     for card_type, code in data["subpageTypeCodes"].items():
-        assert_contains(js, json.dumps(card_type), f"web card contract subpage type {card_type}")
-        assert_contains(js, json.dumps(code), f"web card contract subpage code {code}")
+        assert_contains(ts, json.dumps(card_type), f"web card contract subpage type {card_type}")
+        assert_contains(ts, json.dumps(code), f"web card contract subpage code {code}")
 
 
 def assert_h_contract(data: dict, header: str) -> None:
+    assert_contains(
+        header,
+        f"constexpr int CARD_CONTRACT_VERSION = {data['contractVersion']};",
+        "firmware card contract version",
+    )
     for card_type, card in data["cards"].items():
         escaped_type = re.escape(cpp_string(card_type))
         escaped_label = re.escape(cpp_string(card["label"]))
@@ -103,6 +137,46 @@ def assert_h_contract(data: dict, header: str) -> None:
             rf"if \(type == {escaped_type}\) return {expected_subpage};",
             header,
         ), f"firmware card contract subpage rule missing for {card_type_name(card_type)}"
+
+    runtime = data["runtime"]
+    for driver in runtime["drivers"]:
+        assert_contains(
+            header,
+            f"  {runtime_enum_name(driver)},",
+            f"firmware card runtime driver {driver}",
+        )
+    for capability in runtime["capabilities"]:
+        assert_contains(
+            header,
+            runtime_capability_enum_name(capability),
+            f"firmware card runtime capability {capability}",
+        )
+    for card_type, spec in runtime["specs"].items():
+        type_name = runtime_enum_name(card_type)
+        driver_name = runtime_enum_name(spec["driver"])
+        case_match = re.search(
+            rf"case CardTypeId::{type_name}: return \{{type, CardDriverId::{driver_name}, static_cast<uint16_t>\(([^)]*)\)\}};",
+            header,
+        )
+        assert case_match, f"firmware card runtime spec missing for {card_type_name(card_type)}"
+        mask = case_match.group(1)
+        for capability, enabled in spec["capabilities"].items():
+            capability_name = runtime_capability_enum_name(capability)
+            assert (capability_name in mask) == enabled, (
+                f"firmware card runtime capability {capability} differs for {card_type_name(card_type)}"
+            )
+        for mode, mode_driver in spec.get("modes", {}).items():
+            assert_contains(
+                header,
+                f"if (mode == {cpp_string(mode)}) return CardDriverId::{runtime_enum_name(mode_driver)};",
+                f"firmware card runtime mode {card_type_name(card_type)} {mode or '<default>'}",
+            )
+        if "modeField" in spec:
+            assert_contains(
+                header,
+                f"spec.driver = resolve_card_driver(spec.type, config.{spec['modeField']});",
+                f"firmware card runtime mode field {card_type_name(card_type)}",
+            )
 
     for card_type, code in data["subpageTypeCodes"].items():
         assert_contains(
@@ -137,7 +211,7 @@ def assert_h_contract(data: dict, header: str) -> None:
 
 
 def assert_docs_contract(data: dict, docs: str) -> None:
-    assert_contains(docs, "Generated by scripts/build.py from common/config/card_contract.json.", "card capability docs")
+    assert_contains(docs, "Generated by scripts/build.py from product/v2/card_contract.json.", "card capability docs")
     for card_type, card in data["cards"].items():
         assert_contains(docs, f"| {card['label']} | {card_type_name(card_type)} |", f"card capability docs {card_type_name(card_type)}")
 
@@ -151,10 +225,10 @@ def main() -> int:
             print(f"  - {error}")
         return 1
 
-    js = CARD_CONTRACT_JS.read_text(encoding="utf-8")
+    ts = CARD_CONTRACT_TS.read_text(encoding="utf-8")
     header = CARD_CONTRACT_H.read_text(encoding="utf-8")
     docs = CARD_CAPABILITY_DOCS.read_text(encoding="utf-8")
-    assert_js_contract(data, js)
+    assert_ts_contract(data, ts)
     assert_h_contract(data, header)
     assert_docs_contract(data, docs)
     print("Generated card contract outputs match the authored contract.")

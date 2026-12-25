@@ -1,66 +1,59 @@
 ---
-title: Sensor Cards
+title: "Home Assistant Sensor Cards"
 description:
-  How to display live numeric readings, text states, or icon states from Home Assistant or local device sensors on your EspControl panel.
+  How to display live readings, durations, text, or icon states from Home Assistant on EspControl.
 ---
 
 # Sensor
 
-A sensor card displays live sensor data. By default it uses Home Assistant entities, and it can also use local sensors running directly on the display device.
-
-It has three Home Assistant modes:
-
-- **Icon** — shows an icon and can change to an on icon when the sensor is active.
-- **Numeric** — shows a large number with an optional unit and label. This is the default mode.
-- **Text** — shows a chosen icon and displays the live text state where a normal card label would appear.
-
-Sensor cards are read-only — tapping them does nothing.
+A Sensor card is read-only. It displays a Home Assistant `sensor`, `binary_sensor`, or `text_sensor`; it can also use a [Local Sensor](/card-types/local-sensors) from the panel itself.
 
 ![Sensor card showing 0 kph wind speed](/images/card-sensor.png)
 
-## Setting Up a Sensor Card
+## Set Up a Sensor Card
 
 1. Select a card and change its type to **Sensor**.
-2. Leave **Source** set to **Home Assistant**. This is the default.
-3. Choose **Icon**, **Numeric**, or **Text** from the mode tabs. Numeric is selected by default.
-4. Enter a **Sensor Entity** — the Home Assistant entity ID of the sensor you want to display.
+2. Leave **Source** as **Home Assistant**, choose the display type, and enter the sensor entity.
+3. Set a label, unit, and icon as needed.
 
-To display a sensor that runs directly on the device, change **Source** to **Local Sensor**. See [Local Sensor](/card-types/local-sensors) for the local setup details.
+| Type | What it shows |
+|---|---|
+| **Numeric** | A live number, optional unit, and label. **Large Sensor Numbers** is available on Large cards. |
+| **Time** | A compact duration such as `36m` or `1h 30m`. Leave **Incoming Value Unit** on Auto unless the entity does not report a usable unit. |
+| **Text** | The live state beside a chosen icon. Advanced settings can replace up to two raw states with friendlier text. |
+| **Icon** | A normal and optional active icon for a status-style sensor. |
 
-For **Icon** mode:
+Choose **Lit When Active** when an active status should use the on colour. It is not available for Time cards. Numeric cards treat values above zero as active; Text and Icon cards follow recognised Home Assistant active states.
 
-1. Choose an **Icon** for the normal state.
-2. Choose an **On Icon** if you want a different icon when the sensor is active.
-3. Set a **Label** if you want custom text. If left blank, the entity name from Home Assistant is used.
+## Conditional Colours
 
-For **Numeric** mode:
+Open **Colours** on a Home Assistant Sensor card and select **Conditional**. Numeric cards offer a **Thresholds** mode. Enter a lower and upper threshold in the sensor's reported units and pick a colour for each range. Both boundaries belong to the middle range. For example, set 35 and 65 on a humidity sensor, with red outside that range and green within it. Select **Static** and save to use the card’s regular colours.
 
-1. Set a **Unit** — the unit label shown next to the value, for example `°C`, `%`, `W`, or `kWh`.
-2. Set a **Label** if you want custom text under the value. If left blank, the entity name from Home Assistant is used.
-3. Set **Unit Precision** if you want one or two decimal places.
-4. On a **Large** card, turn on **Large Sensor Numbers** if you want the top sensor readout scaled much larger.
+Choose **Advanced rules** to build up to eight ordered conditions on Numeric, Text, Time, or Icon cards. Leave **Colour entity** empty to use the displayed sensor, or choose a different Home Assistant entity to control the colour. The first matching rule sets the background. **Default colour** lets you use the card’s regular background, the current theme’s sensor background, or a separate custom colour when no rule matches.
 
-For **Text** mode:
+Open **Test your conditions** in either mode to preview the card and see which range or rule matches your sample. The sample stays in the editor and leaves saved settings and Home Assistant states untouched.
 
-1. Choose an **Icon**. This icon is always shown and does not change based on the sensor value.
-2. The live state from Home Assistant is shown where a Switch card label would normally appear.
-3. Open **Advanced** if you want to replace raw Home Assistant states with friendlier labels. For example, you can show `Please empty` when the sensor reports `high`, and `Full` when another sensor state reports `low`.
+| Example | Rules |
+|---|---|
+| Signed power | Below 0 → green. Above 0 → red. Zero uses the normal colour. |
+| Battery charge and discharge | Show the battery percentage and choose the power-flow sensor as the **Colour entity**. Set below `-1000` to red, `-1000` through `-1` to yellow, and above 0 to green. With separate charge and discharge sensors, use a Home Assistant template sensor that reports positive flow when charging, negative flow when discharging, and zero when idle. |
+| Dryer status | Set **State equals** to `running` and choose a highlight colour. Add a rule for each other state that counts as running. The rule reads the Home Assistant state even when the card displays a translated label. |
+| Colour from Home Assistant | Choose a **Colour entity** and add **Use reported colour**. A template sensor can return a six-digit RGB colour such as `#FF0000`. |
 
-## How It Works on the Panel
+Numeric rules use the live reading before display rounding or duration formatting. Use **Exactly** for a numerical match, **State equals** for an exact raw state, or **State equals (ignore case)** to ignore differences in capitalization and surrounding whitespace. Conditional colours take precedence over **Lit When Active**. Add an **Unavailable** rule if missing data needs its own colour. The new display modes, default colours, and matching options require updated panel firmware.
 
-- Icon mode treats active Home Assistant states such as `on`, `true`, `home`, `playing`, `open`, or `unlocked` as active and uses the on icon when configured.
-- Numeric mode displays the current value in large text, with the unit beside it and the label underneath.
-- Numeric mode uses the fixed **tertiary** background colour, so it remains visually distinct from Switch and Trigger cards.
-- Text mode uses the same tertiary colour as Numeric mode, while keeping the normal Switch-style icon and label layout.
-- Text mode capitalises each word in the Home Assistant text and preserves line breaks. Advanced status translation is applied before the text is shown. Very long values are limited to roughly 256 characters so the panel stays responsive.
+## Useful Details
 
-## Example Sensors
+- A Time card needs a value in days, hours, minutes, seconds, milliseconds, or microseconds. You can select the unit manually when Auto cannot identify it.
+- Icon cards show a dimmed dash while waiting for a reading or when the entity is unknown or unavailable. Their chosen icons return when valid data arrives. Door/Window and Presence cards use the same treatment, so missing data never looks like a confirmed closed or clear state.
+- Numeric and Time cards show a placeholder for unknown, unavailable, or invalid values.
+- Text values wrap on the panel. Make the card taller to show more lines.
+- Changes made in Home Assistant update the panel automatically.
+- To show a device-local sensor, change **Source** to **Local Sensor** and follow the [Local Sensor](/card-types/local-sensors) setup.
 
-| Entity | Mode | Unit | What it shows |
-|---|---|---|---|
-| `sensor.living_room_temperature` | Numeric | `°C` | Indoor temperature |
-| `sensor.solar_power` | Numeric | `W` | Current solar generation |
-| `sensor.humidity` | Numeric | `%` | Relative humidity |
-| `binary_sensor.laundry_running` | Icon |  | Laundry running or idle |
-| `text_sensor.washing_machine_status` | Text |  | `Running`, `Rinsing`, or `Finished` |
-| `sensor.fan_level` | Text |  | `low`, `medium`, or `high` |
+| Example entity | Suggested type |
+|---|---|
+| `sensor.living_room_temperature` | Numeric |
+| `sensor.ups_battery_runtime` | Time |
+| `binary_sensor.laundry_running` | Icon |
+| `text_sensor.washing_machine_status` | Text |
