@@ -1669,6 +1669,12 @@ inline const char *espcontrol_i18n_fr(const char *text) {
   if (std::strcmp(text, "High target") == 0) return "Cible haute";
   if (std::strcmp(text, "Holduntil") == 0) return "Maintenir jusqu’à";
   if (std::strcmp(text, "Home") == 0) return "Maison";
+  if (std::strcmp(text, "All home") == 0) return "Tous là";
+  if (std::strcmp(text, "Nobody home") == 0) return "Personne";
+  if (std::strcmp(text, "%d home") == 0) return "%d présents";
+  if (std::strcmp(text, "arrived") == 0) return "arrivé";
+  if (std::strcmp(text, "left") == 0) return "parti";
+  if (std::strcmp(text, "yest.") == 0) return "hier";
   if (std::strcmp(text, "Hourly") == 0) return "Toutes les heures";
   if (std::strcmp(text, "Hurricane") == 0) return "Ouragan";
   if (std::strcmp(text, "Idle") == 0) return "Inactif";
@@ -6791,6 +6797,12 @@ inline const char *espcontrol_i18n_key_en(const char *key) {
   if (std::strcmp(key, "high_target") == 0) return "High target";
   if (std::strcmp(key, "holduntil") == 0) return "Holduntil";
   if (std::strcmp(key, "home") == 0) return "Home";
+  if (std::strcmp(key, "presence_all_home") == 0) return "All home";
+  if (std::strcmp(key, "presence_nobody_home") == 0) return "Nobody home";
+  if (std::strcmp(key, "presence_n_home") == 0) return "%d home";
+  if (std::strcmp(key, "presence_arrived") == 0) return "arrived";
+  if (std::strcmp(key, "presence_left") == 0) return "left";
+  if (std::strcmp(key, "presence_yesterday_short") == 0) return "yest.";
   if (std::strcmp(key, "hourly") == 0) return "Hourly";
   if (std::strcmp(key, "hurricane") == 0) return "Hurricane";
   if (std::strcmp(key, "idle") == 0) return "Idle";
@@ -8745,6 +8757,12 @@ inline const char *espcontrol_i18n_key_fr(const char *key) {
   if (std::strcmp(key, "high_target") == 0) return "Cible haute";
   if (std::strcmp(key, "holduntil") == 0) return "Maintenir jusqu’à";
   if (std::strcmp(key, "home") == 0) return "Maison";
+  if (std::strcmp(key, "presence_all_home") == 0) return "Tous là";
+  if (std::strcmp(key, "presence_nobody_home") == 0) return "Personne";
+  if (std::strcmp(key, "presence_n_home") == 0) return "%d présents";
+  if (std::strcmp(key, "presence_arrived") == 0) return "arrivé";
+  if (std::strcmp(key, "presence_left") == 0) return "parti";
+  if (std::strcmp(key, "presence_yesterday_short") == 0) return "hier";
   if (std::strcmp(key, "hourly") == 0) return "Toutes les heures";
   if (std::strcmp(key, "hurricane") == 0) return "Ouragan";
   if (std::strcmp(key, "idle") == 0) return "Inactif";

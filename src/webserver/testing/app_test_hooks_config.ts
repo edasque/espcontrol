@@ -22,6 +22,11 @@ import {
     normalizeHaCalendarUrgentMinutes,
     setHaCalendarUrgentMinutes,
 } from "../cards/ha_calendar";
+import {
+    combinedPresenceEntities,
+    combinedPresenceNames,
+    setCombinedPresenceNames,
+} from "../cards/combined_presence";
 import type { CardRegistry } from "../application/card_registry";
 import type { ConfigSensorOptionsFeature } from "../application/config_sensor_options";
 import type { ConfigMediaOptionsFeature } from "../application/config_media_options";
@@ -477,6 +482,9 @@ export function installAppTestHooksConfig(
             normalizeHaCalendarOptions: normalizeHaCalendarOptions,
             haCalendarUrgentMinutes: haCalendarUrgentMinutes,
             setHaCalendarUrgentMinutes: setHaCalendarUrgentMinutes,
+            combinedPresenceEntities: combinedPresenceEntities,
+            combinedPresenceNames: combinedPresenceNames,
+            setCombinedPresenceNames: setCombinedPresenceNames,
             normalizeAlarmLabelDisplayMode: normalizeAlarmLabelDisplayMode,
             alarmVisibleActions: alarmVisibleActions,
             normalizeClimateLabelDisplayMode: normalizeClimateLabelDisplayMode,

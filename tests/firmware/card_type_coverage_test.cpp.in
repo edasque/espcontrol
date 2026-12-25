@@ -142,7 +142,7 @@ void check(const DeviceUiLimits& limits, const CardModeFixture& mode, bool main,
 }  // namespace
 
 int main() {
-  bool calendar = false, solar = false;
+  bool calendar = false, solar = false, presence = false;
   for (const auto& limits : DEVICE_UI_PROFILES) {
     for (const auto& mode : card_modes) {
       const auto type = std::string(mode.fields[6]);
@@ -154,10 +154,13 @@ int main() {
       if (subpage) check(limits, mode, false, true);
       calendar |= type == "ha_calendar";
       solar |= type == "solar";
+      presence |= type == "combined_presence";
       // The fork's Calendar and Solar cards are native now; they must not
       // degrade to the placeholder.
-      if (type == "ha_calendar" || type == "solar") {
-        const auto kind = type == "solar" ? BasicCardKind::SOLAR : BasicCardKind::HA_CALENDAR;
+      if (type == "ha_calendar" || type == "solar" || type == "combined_presence") {
+        const auto kind = type == "solar"               ? BasicCardKind::SOLAR
+                          : type == "combined_presence" ? BasicCardKind::COMBINED_PRESENCE
+                                                        : BasicCardKind::HA_CALENDAR;
         test::NativeGraphFixture fixture(limits, graph(limits, mode, main, subpage));
         for (CardId id = 0; id < fixture.store.card_count(); ++id) {
           BasicCardDefinition definition;
@@ -167,7 +170,7 @@ int main() {
       }
     }
   }
-  assert(calendar && solar);
+  assert(calendar && solar && presence);
   std::printf("card_type_coverage_test: %zu cards checked, %zu placeholders\n", checked, placeholders);
   // Every advertised card type now has a native renderer.
   assert(placeholders == 0);

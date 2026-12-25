@@ -49,6 +49,7 @@ import {
     var HA_CALENDAR_DISPLAY_MODE_OPTION: any = cardContractOptionName("display_mode");
     var HA_CALENDAR_MODAL_LAYOUT_OPTION: any = cardContractOptionName("modal_layout");
     var HA_CALENDAR_URGENT_MINUTES_OPTION: any = cardContractOptionName("urgent_minutes");
+    var COMBINED_PRESENCE_NAMES_OPTION: any = cardContractOptionName("names");
     var MEDIA_VOLUME_MAX_OPTION: any = cardContractOptionName("volume_max");
     var MEDIA_SPEAKER_GROUP_ENTITY_OPTION: any = cardContractOptionName("speaker_group_entity");
     var MEDIA_LABEL_DISPLAY_OPTION: any = cardContractOptionName("label_display");
@@ -150,6 +151,7 @@ export {
     HA_CALENDAR_DISPLAY_MODE_OPTION,
     HA_CALENDAR_MODAL_LAYOUT_OPTION,
     HA_CALENDAR_URGENT_MINUTES_OPTION,
+    COMBINED_PRESENCE_NAMES_OPTION,
     MEDIA_VOLUME_MAX_OPTION,
     MEDIA_SPEAKER_GROUP_ENTITY_OPTION,
     MEDIA_LABEL_DISPLAY_OPTION,

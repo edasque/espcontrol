@@ -21,6 +21,7 @@ enum class ControlModalKind {
   WEATHER_FORECAST,
   SOLAR,
   HA_CALENDAR,
+  COMBINED_PRESENCE,
 };
 
 using ControlModalCloseCallback = void (*)();
