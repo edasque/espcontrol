@@ -5101,6 +5101,35 @@ export const CARD_CONTRACT_CARDS: Readonly<Record<string, CardTypeSpec>> = {
       "precision": "",
       "options": ""
     }
+  },
+  "combined_presence": {
+    "label": "Combined Presence",
+    "allowInSubpage": true,
+    "domains": [
+      "switch",
+      "binary_sensor",
+      "input_boolean",
+      "person",
+      "device_tracker"
+    ],
+    "options": [
+      {
+        "name": "names",
+        "label": "Names",
+        "kind": "text"
+      }
+    ],
+    "default": {
+      "entity": "",
+      "label": "",
+      "icon": "Account",
+      "icon_on": "Auto",
+      "sensor": "",
+      "unit": "",
+      "type": "combined_presence",
+      "precision": "",
+      "options": ""
+    }
   }
 };
 export const CARD_RUNTIME_SPECS: Readonly<Record<string, CardRuntimeSpec>> = {
@@ -5705,6 +5734,18 @@ export const CARD_RUNTIME_SPECS: Readonly<Record<string, CardRuntimeSpec>> = {
       "runtimeAllocation": true,
       "subpage": true
     }
+  },
+  "combined_presence": {
+    "driver": "combined_presence",
+    "capabilities": {
+      "informationOnly": true,
+      "subscriptions": true,
+      "actions": true,
+      "numericControl": false,
+      "modal": true,
+      "runtimeAllocation": true,
+      "subpage": true
+    }
   }
 };
 export const CARD_CONTRACT_MIGRATION_ALIASES: Readonly<Record<string, Partial<CardConfig>>> = {
@@ -5899,6 +5940,7 @@ export const CARD_CONTRACT_OPTION_NAMES: Readonly<Record<string, string>> = {
   "media_tabs": "media_tabs",
   "modal_layout": "modal_layout",
   "mode": "mode",
+  "names": "names",
   "net": "net",
   "number_display": "number_display",
   "on_pattern": "on_pattern",

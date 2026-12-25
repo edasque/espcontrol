@@ -3,7 +3,7 @@
   "lifecycleVocabulary": {
     "subscriptions": ["none", "state", "attributes", "local", "time", "action_response", "http"],
     "actions": ["none", "home_assistant_service", "local", "http", "navigation", "modal"],
-    "modalOwners": ["none", "alarm", "climate", "cover", "image", "media", "wifi_qr", "weather", "solar", "ha_calendar"]
+    "modalOwners": ["none", "alarm", "climate", "cover", "image", "media", "wifi_qr", "weather", "solar", "ha_calendar", "combined_presence"]
   },
   "types": {
     "flights": {
@@ -464,6 +464,11 @@
       "classification": "canonical", "canonicalType": "ha_calendar", "webRegistration": "ha_calendar", "firmwareFamily": "HA_CALENDAR",
       "lifecycle": { "subscriptions": ["state", "attributes"], "actions": ["modal"], "modalOwner": "ha_calendar" },
       "modes": [{ "name": "default", "config": { "entity": "calendar.example", "type": "ha_calendar" } }]
+    },
+    "combined_presence": {
+      "classification": "canonical", "canonicalType": "combined_presence", "webRegistration": "combined_presence", "firmwareFamily": "COMBINED_PRESENCE",
+      "lifecycle": { "subscriptions": ["state"], "actions": ["modal"], "modalOwner": "combined_presence" },
+      "modes": [{ "name": "default", "config": { "entity": "switch.a,switch.b", "type": "combined_presence", "options": "names=A%2CB" } }]
     }
   },
   "runtimeOnlyTypes": {

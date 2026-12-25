@@ -3533,6 +3533,37 @@
       }
     },
     {
+      "name": "combined_presence: default",
+      "sourceKind": "contract",
+      "sourceType": "combined_presence",
+      "mode": "default",
+      "canonicalType": "combined_presence",
+      "web": {
+        "registration": "combined_presence",
+        "picker": {
+          "main": true,
+          "subpage": true,
+          "infoOnly": true
+        },
+        "preview": {
+          "available": true,
+          "fingerprint": "e6ca44ce316a7fc3"
+        }
+      },
+      "firmware": {
+        "family": "COMBINED_PRESENCE"
+      },
+      "lifecycle": {
+        "subscriptions": [
+          "state"
+        ],
+        "actions": [
+          "modal"
+        ],
+        "modalOwner": "combined_presence"
+      }
+    },
+    {
       "name": "local: accepted_legacy_input",
       "sourceKind": "runtime_only",
       "sourceType": "local",

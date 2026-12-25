@@ -8261,6 +8261,124 @@ void solar_paint_profile(const DeviceUiLimits& limits, bool flow, bool surface) 
   assert(arena.live == 0);
   lv_obj_delete(page);
 }
+template <size_t Slots>
+void combined_presence_paint_profile(const DeviceUiLimits& limits, bool surface) {
+  namespace cp = combined_presence;
+  // The compact form the web editor saves: fields percent-encoded, commas included.
+  Fixture fixture(limits, std::string("~switch.m%2Cswitch.j%2Cswitch.e,,,,,,combined_presence,,names%3DM%252CJ%252CE"));
+  Arena arena;
+  Subscriptions subscriptions;
+  PageCardDependencies dependencies;
+  PageEntityStateRuntime state(dependencies, arena, subscriptions, {128, 128, 8192});
+  auto* page = lv_obj_create(lv_screen_active());
+  std::array<lv_coord_t, Slots + 1> columns{}, rows{};
+  const auto row_count = (Slots + limits.grid_columns - 1) / limits.grid_columns;
+  for (size_t i = 0; i < limits.grid_columns; ++i) columns[i] = LV_GRID_FR(1);
+  columns[limits.grid_columns] = LV_GRID_TEMPLATE_LAST;
+  for (size_t i = 0; i < row_count; ++i) rows[i] = LV_GRID_FR(1);
+  rows[row_count] = LV_GRID_TEMPLATE_LAST;
+  lv_obj_set_size(page, 480, 480);
+  lv_obj_set_style_bg_color(page, lv_color_black(), LV_PART_MAIN);
+  lv_obj_set_grid_dsc_array(page, columns.data(), rows.data());
+  std::array<PageBasicWidgets, Slots> widgets{};
+  for (auto& w : widgets) {
+    w.button = lv_button_create(page);
+    w.icon = lv_label_create(w.button);
+    w.label = lv_label_create(w.button);
+    w.sensor_container = lv_obj_create(w.button);
+    w.value = lv_label_create(w.sensor_container);
+    w.unit = lv_label_create(w.sensor_container);
+    w.fill = lv_obj_create(w.button);
+    if (surface) w.forecast = lv_obj_create(w.button);
+    lv_obj_set_style_bg_opa(w.sensor_container, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(w.sensor_container, 0, LV_PART_MAIN);
+  }
+  PageBasicTheme theme;
+  theme.active = 0x2196F3;  // a blue accent no other part of the tile uses
+  Actions<Slots> actions;
+  static size_t taps = 0;
+  taps = 0;
+  {
+    // Without a tap route the card still prepares and stays inert.
+    PageBasicLvglPort<Slots> bare(arena, state, widgets, {limits.slot_count, limits.grid_columns}, theme,
+                                  actions.callbacks());
+    assert(bare.initialize() && bare.prepare(fixture.store, Slots));
+    bare.discard_prepared();
+  }
+  {
+    auto callbacks = actions.callbacks();
+    callbacks.combined_presence = [](void*, PageBindingToken) { ++taps; };
+    PageBasicLvglPort<Slots> port(arena, state, widgets, {limits.slot_count, limits.grid_columns}, theme,
+                                  callbacks);
+    assert(port.initialize());
+    PageRendererRuntime<Slots> renderer(limits, arena, port);
+    actions.renderer = &renderer;
+    PageRuntimeResourcesGroup<2> resources({&renderer, &state});
+    PageStoreRuntime publication(limits, arena, 32768, &resources);
+    assert(publication.prepare(PANEL_CONFIG_DOCUMENT_VERSION, fixture.document.data(), fixture.size));
+    assert(publication.activate_prepared(0, PANEL_CONFIG_DOCUMENT_VERSION, fixture.document.data(),
+                                         fixture.size));
+    renderer.update_visible();
+    lv_obj_update_layout(page);
+    const auto& w = widgets[0];
+    const auto text = [](lv_obj_t* label) { return std::string(lv_label_get_text(label)); };
+    assert(lv_obj_has_flag(w.button, LV_OBJ_FLAG_CLICKABLE));
+    // Nothing known: the summary claims nothing.
+    assert(text(w.label) == "--" && !lv_obj_has_flag(w.label, LV_OBJ_FLAG_HIDDEN));
+    if (surface) {
+      assert(!lv_obj_has_flag(w.forecast, LV_OBJ_FLAG_HIDDEN));
+      assert(lv_obj_has_flag(w.icon, LV_OBJ_FLAG_HIDDEN) && lv_obj_has_flag(w.sensor_container, LV_OBJ_FLAG_HIDDEN));
+    } else {
+      // Fallback: the Account icon and the summary.
+      assert(!lv_obj_has_flag(w.icon, LV_OBJ_FLAG_HIDDEN));
+    }
+    // The first badge's centre, from the same layout the draw code uses.
+    lv_area_t first{};
+    if (surface) {
+      lv_area_t area;
+      lv_obj_get_coords(w.forecast, &area);
+      cp::BadgeSlot slots[cp::MAX_PEOPLE];
+      assert(cp::badge_layout(3, area.x2 - area.x1 + 1, area.y2 - area.y1 + 1, slots) == 3);
+      const int32_t x = area.x1 + slots[0].cx, y = area.y1 + slots[0].cy, q = slots[0].r / 3;
+      // Left of the letter: the disc's fill, not its glyph.
+      first = {x - 2 * q, y - q / 2, x - q, y + q / 2};
+    }
+    lv_refr_now(lv_display_get_default());
+    if (surface) assert(solar_pixels(w.button, theme.active, &first, 2) == 0);
+    subscriptions.send("switch.m", "", "on");
+    subscriptions.send("switch.j", "", "off");
+    renderer.update_visible();
+    lv_obj_update_layout(page);
+    assert(text(w.label) == "1 home");
+    lv_refr_now(lv_display_get_default());
+    if (surface) {
+      const auto area = (first.x2 - first.x1 + 1) * (first.y2 - first.y1 + 1);
+      assert(solar_pixels(w.button, theme.active, &first, 2) == static_cast<size_t>(area));
+    }
+    subscriptions.send("switch.m", "", "off");
+    renderer.update_visible();
+    lv_refr_now(lv_display_get_default());
+    assert(text(w.label) == "Nobody home");
+    if (surface) assert(solar_pixels(w.button, theme.active, &first, 2) == 0);
+    // Tapping opens the panel route.
+    click(w.button);
+    assert(taps == 1 && actions.commands == 0 && actions.toggles == 0);
+    // Steady state allocates nothing, drawing included.
+    const auto cpp = cpp_allocations, reserved = arena.allocations;
+    for (int n = 0; n < 50; ++n) {
+      subscriptions.send("switch.e", "", n % 2 ? "on" : "off");
+      renderer.update_visible();
+      lv_refr_now(lv_display_get_default());
+    }
+    assert(cpp_allocations == cpp && arena.allocations == reserved);
+    renderer.retire_active();
+    state.retire_active();
+    std::printf("%s: Combined Presence card (%s) face, badges and taps\n", limits.device_profile,
+                surface ? "badges" : "no draw surface");
+  }
+  assert(arena.live == 0);
+  lv_obj_delete(page);
+}
 int main() {
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
   lv_init();
@@ -8283,6 +8401,13 @@ int main() {
     const char* filter = std::getenv("ESPCONTROL_TEST_DEVICE");
     if (filter && std::strcmp(filter, limits.device_profile) != 0) continue;
     const char* family = std::getenv("ESPCONTROL_TEST_FAMILY");
+    if (!family || std::strcmp(family, "combined_presence") == 0) {
+      if (limits.slot_count == 9) {
+        combined_presence_paint_profile<9>(limits, true);
+        combined_presence_paint_profile<9>(limits, false);
+      }
+      if (family) continue;
+    }
     if (!family || std::strcmp(family, "solar") == 0) {
       if (limits.slot_count == 9) {
         solar_paint_profile<9>(limits, false, true);

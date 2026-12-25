@@ -23,6 +23,7 @@
 #include "page_percent_slider_runtime.h"
 #include "page_renderer_runtime.h"
 #include "page_timer_runtime.h"
+#include "combined_presence_logic.h"
 #include "solar_logic.h"
 #include "weather_card_view.h"
 
@@ -72,7 +73,8 @@ enum class BasicCardKind : uint8_t {
   WIFI_QR,
   SCREEN_LOCK,
   HA_CALENDAR,
-  SOLAR
+  SOLAR,
+  COMBINED_PRESENCE
 };
 enum class BasicActionDisplay:uint8_t { NONE, ICON, TEXT, NUMBER };
 enum class BasicFolderMode : uint8_t { NONE, ENTITY, CLIMATE, MOWER, TIMER, CHILDREN, NUMBER, TEXT, STATUS, ALARM, POSITION, PREVIEW };
@@ -143,6 +145,9 @@ struct BasicCardDefinition {
   std::string_view media_shortcut_caption() const { return time_unit; }
   // Solar cards keep their six sensor ids in the borrowed options string.
   std::string_view solar_options() const { return text_input; }
+  // Combined Presence cards keep their decoded comma-separated names here;
+  // the entity field holds the comma-separated presence entities.
+  std::string_view combined_presence_names() const { return text_input; }
   bool text_overlay{false}, hide_sublabel{false};
   BasicSupportingInformation supporting_information{BasicSupportingInformation::OFF};
   bool default_label_is_key{false};
@@ -205,6 +210,13 @@ struct BasicSolarFace {
   char unit[solar::UNIT_MAX_LEN + 1]{};
   char corner[solar::VALUE_MAX_LEN + solar::UNIT_MAX_LEN + 1]{};
 };
+// Combined Presence face: one badge per person (at most four). Badge texts
+// are copied so the state never views itself after being returned by value.
+struct BasicCombinedPresenceFace {
+  uint8_t count{0};
+  combined_presence::Presence people[combined_presence::MAX_PEOPLE]{};
+  char badges[combined_presence::MAX_PEOPLE][combined_presence::BADGE_TEXT_MAX]{};
+};
 struct BasicCardState {
   bool on{false}, numeric{false}, formatted_label{false}, climate_icon_on{false}, cover_icon_open{false};
   std::string_view label,unit,media_title,media_artist,sublabel;
@@ -221,6 +233,7 @@ struct BasicCardState {
   PageAlarmCardSnapshot alarm;
   BasicHaCalendarFace ha_calendar;
   BasicSolarFace solar;
+  BasicCombinedPresenceFace combined_presence;
   std::optional<uint32_t> sensor_color;
   bool clock_city_label{false};
   uint8_t fill_percent{0},weather_condition{0};
@@ -278,6 +291,20 @@ void read_basic_solar_fields(const BasicCardDefinition&, ConfigurationHandle, Pa
 // Solar card face (Live/Today hero, label and battery corner) from the entity cache.
 BasicCardState read_basic_solar(const BasicCardDefinition&, ConfigurationHandle, PageEntityStateRuntime&,
                                 PageCardTranslate translate = nullptr);
+// Combined Presence face (badges and summary label) from the entity cache.
+// Reads only this card's declared presence edges; allocates nothing.
+BasicCardState read_basic_combined_presence(const BasicCardDefinition&, ConfigurationHandle, PageEntityStateRuntime&,
+                                            PageCardTranslate translate = nullptr);
+// Only the Combined Presence badges (presence and badge text per person), for
+// paint code that has no use for the rest of BasicCardState. Returns false
+// (with an empty face) for any other card kind. Allocates nothing.
+bool read_combined_presence_face(const BasicCardDefinition&, ConfigurationHandle, PageEntityStateRuntime&,
+                                 BasicCombinedPresenceFace& out);
+// Each Combined Presence person (at most four, blanks skipped) from the card's
+// declared edges: presence state plus the input_datetime history helpers.
+// Allocates nothing. Returns the number of people written.
+size_t read_combined_presence_people(ConfigurationHandle, std::string_view entities, PageEntityStateRuntime&,
+                                     combined_presence::Person (&out)[combined_presence::MAX_PEOPLE]);
 // Calendar card face from the entity cache and the calendar runtime's poll.
 BasicCardState read_basic_ha_calendar(const BasicCardDefinition&, ConfigurationHandle, PageEntityStateRuntime&,
                                       PageCardTranslate translate = nullptr,

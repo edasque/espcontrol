@@ -77,6 +77,7 @@ inline ControlModalDefinition control_modal_definition(ControlModalKind kind) {
               ControlModalDismissPolicy::DISMISS};
     case ControlModalKind::SOLAR:
     case ControlModalKind::HA_CALENDAR:
+    case ControlModalKind::COMBINED_PRESENCE:
       return {ControlModalPresentation::STATUS, ControlModalChrome::BACK,
               ControlModalDismissPolicy::DISMISS};
     case ControlModalKind::NONE:

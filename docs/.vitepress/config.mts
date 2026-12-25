@@ -418,6 +418,7 @@ export default defineConfig({
           { text: 'Calendar', link: '/card-types/meeting-calendar' },
           { text: 'Camera', link: '/card-types/cameras' },
           { text: 'Climate', link: '/card-types/climate' },
+          { text: 'Combined Presence', link: '/card-types/combined-presence' },
           { text: 'Cover', link: '/card-types/covers' },
           { text: 'Date & Time', link: '/card-types/calendar' },
           { text: 'Doors & Windows', link: '/card-types/doors-windows' },

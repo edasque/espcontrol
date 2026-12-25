@@ -178,6 +178,20 @@ public:
     e.radius = profile_.radius;
     return true;
   }
+  // Text fonts like the Calendar panel; the accent follows the card's colours.
+  bool resolve(const PageStore &store, PageId page, PageModalToken token,
+               const ParsedCfg &config, PageCombinedPresenceModalStyle &e) const override {
+    if (!source(store, page, token))
+      return false;
+    const auto &d = profile_.display;
+    e.label_font = fonts(page).label;
+    e.small_font = display_climate_option_value_font(d);
+    e.icon_font = display_climate_card_icon_font(d);
+    e.accent = palette(config).on_val;
+    e.width_compensation_percent = display_main_width_percent(d);
+    e.radius = profile_.radius;
+    return true;
+  }
   bool resolve(const PageStore &store, PageId page, PageModalToken token,
                const ParsedCfg &config,
                PageConfirmationModalEnvironment &e) const override {
